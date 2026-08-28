@@ -1,0 +1,22 @@
+/*-- scss:defaults --*/
+$presentation-heading-color: #1f2937;
+$presentation-font-size-root: 34px;
+$link-color: #2458a6;
+
+/*-- scss:rules --*/
+.reveal .slides {
+  text-align: left;
+}
+
+.reveal h1,
+.reveal h2 {
+  letter-spacing: -0.02em;
+}
+
+.reveal .small {
+  font-size: 0.75em;
+}
+
+.reveal figure img {
+  max-height: 62vh;
+}

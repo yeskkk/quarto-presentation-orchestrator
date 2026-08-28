@@ -1,0 +1,77 @@
+---
+title: "[[PRESENTATION_TITLE]]"
+subtitle: "[[PRESENTATION_SUBTITLE]]"
+author: "[[AUTHOR]]"
+date: last-modified
+lang: zh
+jupyter: python3
+format:
+  revealjs:
+    theme: [default, theme.scss]
+    embed-resources: true
+    self-contained-math: true
+    slide-number: c/t
+    transition: none
+    incremental: false
+    navigation-mode: linear
+    controls: true
+    progress: true
+  beamer:
+    pdf-engine: xelatex
+    aspectratio: 169
+    keep-tex: true
+    incremental: false
+execute:
+  echo: false
+  warning: false
+  error: false
+  cache: true
+---
+
+# [[SECTION_TITLE]]
+
+## 本讲的问题
+
+- [[QUESTION_1]]
+- [[QUESTION_2]]
+- [[QUESTION_3]]
+
+::: {.notes}
+Speaker notes are available in revealjs. Keep essential teaching content on the slide or in shared prose rather than relying on notes in the PDF fallback.
+:::
+
+## 一个可复现的图形
+
+```{python}
+#| label: fig-example
+#| fig-cap: "由 Quarto 在渲染时重新生成的示例图。"
+#| fig-width: 8
+#| fig-height: 4.5
+
+import numpy as np
+import matplotlib.pyplot as plt
+
+x = np.linspace(0, 2 * np.pi, 300)
+fig, ax = plt.subplots()
+ax.plot(x, np.sin(x))
+ax.set_xlabel(r"$x$")
+ax.set_ylabel(r"$\sin x$")
+ax.grid(True, alpha=0.25)
+plt.show()
+```
+
+## 同一来源，按格式适配
+
+::: {.content-visible when-format="revealjs"}
+HTML 版本可使用逐步显示、演讲者备注和轻量交互；关键论证仍须在离线状态下完整可用。
+:::
+
+::: {.content-visible when-format="beamer"}
+PDF 版本应保持静态自足；将任何依赖交互的结论改写成可打印的图、表或关键帧。
+:::
+
+## 小结
+
+1. [[TAKEAWAY_1]]
+2. [[TAKEAWAY_2]]
+3. [[TAKEAWAY_3]]

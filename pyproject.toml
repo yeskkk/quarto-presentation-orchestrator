@@ -1,0 +1,53 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "quarto-presentation-orchestrator"
+version = "0.1.0"
+description = "A stateful Codex + Quarto workflow for reviewed HTML/PDF teaching presentations."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "Project scaffold generated for the user" }]
+dependencies = [
+  "beautifulsoup4>=4.12",
+  "jupyter>=1.1",
+  "matplotlib>=3.9",
+  "networkx>=3.4",
+  "numpy>=2.1",
+  "pandas>=2.2",
+  "Pillow>=11.0",
+  "plotly>=6.0",
+  "PyMuPDF>=1.25",
+  "pypdf>=5.1",
+  "pytesseract>=0.3.13",
+  "PyYAML>=6.0",
+  "requests>=2.32",
+  "scipy>=1.14",
+  "sympy>=1.13",
+  "python-slugify>=8.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.3",
+  "ruff>=0.9",
+]
+
+[project.scripts]
+qpres = "qpres.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/qpres"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]

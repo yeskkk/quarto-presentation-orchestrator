@@ -1,0 +1,16 @@
+.venv/
+.tools/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.codex-log/
+*.egg-info/
+dist/
+build/
+.DS_Store
+Thumbs.db
+
+# Runtime task artifacts are intentionally local by default.
+tasks/*
+!tasks/.gitkeep
