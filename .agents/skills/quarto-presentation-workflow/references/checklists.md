@@ -11,7 +11,7 @@
 
 ## worker1 before review request
 
-- Both formats render without errors.
+- Reveal.js HTML renders without errors and Chromium prints that exact HTML to PDF without errors.
 - HTML works offline and does not depend on remote assets.
 - PDF contains no missing glyphs, clipping, or unresolved citations.
 - Code cells are reproducible in `.venv`.

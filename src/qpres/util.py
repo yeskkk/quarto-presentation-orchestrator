@@ -115,7 +115,7 @@ def directory_manifest(
     directory: Path,
     *,
     exclude_names: Iterable[str] = DEFAULT_MANIFEST_EXCLUDES,
-    exclude_suffixes: Iterable[str] = (".html", ".pdf", ".tex", ".log", ".aux", ".nav", ".snm", ".toc"),
+    exclude_suffixes: Iterable[str] = (".html", ".pdf", ".log"),
 ) -> dict[str, Any]:
     directory = directory.resolve()
     if not directory.is_dir():
@@ -189,7 +189,7 @@ def copy_source_tree(source: Path, destination: Path) -> None:
                 ignored.add(name)
             elif p.is_file() and (
                 p.suffix.lower()
-                in {".html", ".pdf", ".tex", ".log", ".aux", ".nav", ".snm", ".toc"}
+                in {".html", ".pdf", ".log"}
                 or name.startswith("render-report-")
             ):
                 ignored.add(name)

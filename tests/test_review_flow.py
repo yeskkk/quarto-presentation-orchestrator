@@ -7,6 +7,7 @@ import pytest
 from pypdf import PdfWriter
 
 from qpres.audit import audit_task
+from qpres.rendering import PDF_FORMAT_KEY, RENDER_PIPELINE
 from qpres.review import decide_review, finalize_review, request_review
 from qpres.state import load_state
 from qpres.util import QPresError, directory_manifest, sha256_file, write_json_atomic
@@ -18,7 +19,8 @@ from .conftest import fill_placeholders, make_confirmed_task
 def _write_valid_html(path: Path, marker: str) -> None:
     slides = f"<section><h1>{marker}</h1><p>完整离线内容</p></section>" * 100
     path.write_text(
-        f"<!doctype html><html><body><div class='reveal'><div class='slides'>{slides}</div></div></body></html>",
+        "<!doctype html><html><body><div class='reveal'><div class='slides'>"
+        f"{slides}</div></div></body></html>",
         encoding="utf-8",
     )
 
@@ -52,12 +54,49 @@ def _prepare_worker1_render(root: Path, slug: str, presentation_id: str) -> None
     report = {
         "success": True,
         "source_manifest_sha256": manifest["sha256"],
+        "pipeline": RENDER_PIPELINE,
         "formats": {
             "revealjs": {"check": {"ok": True}, "artifact_sha256": sha256_file(html)},
-            "beamer": {"check": {"ok": True}, "artifact_sha256": sha256_file(pdf)},
+            PDF_FORMAT_KEY: {
+                "check": {"ok": True},
+                "artifact_sha256": sha256_file(pdf),
+                "input_html_sha256": sha256_file(html),
+            },
         },
     }
     write_json_atomic(build / "render-report-worker1.json", report)
+
+
+def test_review_request_rejects_pdf_from_a_different_html(project_root: Path) -> None:
+    slug = make_confirmed_task(project_root)
+    initialize_workers(project_root, slug, ["p01::完整单元"])
+    task = project_root / "tasks" / slug
+    fill_placeholders(
+        task / "workers" / "worker1" / "assignments" / "p01" / "TASK-worker-1.md"
+    )
+    _prepare_worker1_render(project_root, slug, "p01")
+
+    report_path = (
+        task
+        / "workers"
+        / "worker1"
+        / "drafts"
+        / "p01"
+        / "build"
+        / "render-report-worker1.json"
+    )
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    report["formats"][PDF_FORMAT_KEY]["input_html_sha256"] = "0" * 64
+    write_json_atomic(report_path, report)
+
+    with pytest.raises(QPresError, match="PDF provenance check failed"):
+        request_review(
+            project_root,
+            slug,
+            "p01",
+            source_override=None,
+            self_check_override=None,
+        )
 
 
 def test_review_snapshot_approval_and_release(project_root: Path) -> None:
@@ -90,7 +129,15 @@ def test_review_snapshot_approval_and_release(project_root: Path) -> None:
         + ("已核对正确性、参考文献、听众适配、HTML 与 PDF 版面；没有遗留的实质问题。\n" * 30),
         encoding="utf-8",
     )
-    request_record = task / "workers" / "worker1" / "requests" / "p01" / "request-0001" / "request.json"
+    request_record = (
+        task
+        / "workers"
+        / "worker1"
+        / "requests"
+        / "p01"
+        / "request-0001"
+        / "request.json"
+    )
     original_request = request_record.read_text(encoding="utf-8")
     request_record.write_text(original_request + "\n", encoding="utf-8")
     with pytest.raises(QPresError, match="record changed after submission"):
@@ -125,14 +172,16 @@ def test_review_snapshot_approval_and_release(project_root: Path) -> None:
         {
             "success": True,
             "source_manifest_sha256": approved_manifest["sha256"],
+            "pipeline": RENDER_PIPELINE,
             "formats": {
                 "revealjs": {
                     "check": {"ok": True},
                     "artifact_sha256": sha256_file(approved_html),
                 },
-                "beamer": {
+                PDF_FORMAT_KEY: {
                     "check": {"ok": True},
                     "artifact_sha256": sha256_file(approved_pdf),
+                    "input_html_sha256": sha256_file(approved_html),
                 },
             },
         },

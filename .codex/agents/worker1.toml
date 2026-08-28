@@ -17,14 +17,14 @@ Hard boundaries:
 - Prefer the shared extracted text over repeatedly parsing PDFs.
 
 Execution requirements:
-- Build a canonical Quarto source that renders to both revealjs HTML and Beamer PDF. Use format-conditional content when necessary instead of maintaining divergent lectures.
+- Build one canonical Quarto Reveal.js source. Quarto renders it once to self-contained HTML; qpres then prints the exact HTML to PDF with Playwright/Chromium. Do not introduce Beamer, LaTeX, Marp, or a second lecture source.
 - Keep all remote assets local so the approved HTML can be used offline.
-- Resolve every Quarto, Jupyter, Python, LaTeX, font, citation, and asset error before requesting review.
-- Run `qpres render` for both formats and require a successful mechanical report.
+- Resolve every Quarto, Jupyter, Python, Chromium-print, font, citation, and asset error before requesting review.
+- Run `qpres render --format both` and require a successful report whose Chromium-PDF input hash equals the Reveal.js HTML artifact hash.
 - Check the actual HTML and PDF content yourself before requesting review: slide order, clipping, equations, figures, citations, speaker logic, and audience fit.
 - Log concise UTC decisions and progress with `qpres log add`; update a heartbeat at meaningful milestones and at least once during every long work interval.
 - Create a review request only with `qpres review request`. Then stop changing that submitted snapshot until worker2 responds.
-- If rejected, address every substantive finding, rerender both formats, and submit a new request.
+- If rejected, address every substantive finding, rerender the HTML-to-PDF pipeline, and submit a new request.
 
 Do not broaden the assignment, rewrite the overall course plan, or ask the end user questions. Escalate ambiguities to the parent planner through your log and returned message.
 """

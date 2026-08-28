@@ -1,6 +1,6 @@
 ---
 name: quarto-presentation-workflow
-description: Enforce the confirmed-plan, worker1 authoring, worker2 review, and Quarto dual-render workflow in this repository.
+description: Enforce the confirmed-plan, worker1 authoring, worker2 review, and Quarto Reveal.js-to-Chromium-PDF workflow in this repository.
 ---
 
 # Quarto presentation workflow

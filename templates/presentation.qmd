@@ -10,17 +10,18 @@ format:
     theme: [default, theme.scss]
     embed-resources: true
     self-contained-math: true
+    width: 1600
+    height: 900
+    margin: 0.06
     slide-number: c/t
     transition: none
     incremental: false
     navigation-mode: linear
     controls: true
     progress: true
-  beamer:
-    pdf-engine: xelatex
-    aspectratio: 169
-    keep-tex: true
-    incremental: false
+    show-notes: false
+    pdf-separate-fragments: false
+    pdf-max-pages-per-slide: 1
 execute:
   echo: false
   warning: false
@@ -37,7 +38,7 @@ execute:
 - [[QUESTION_3]]
 
 ::: {.notes}
-Speaker notes are available in revealjs. Keep essential teaching content on the slide or in shared prose rather than relying on notes in the PDF fallback.
+演讲者备注只服务于课堂 HTML。所有不可缺少的定义、论证和结论都必须出现在幻灯片正文中，因为备用 PDF 默认不打印备注。
 :::
 
 ## 一个可复现的图形
@@ -60,14 +61,16 @@ ax.grid(True, alpha=0.25)
 plt.show()
 ```
 
-## 同一来源，按格式适配
+## 同一份 HTML 生成课堂版与备用 PDF
 
-::: {.content-visible when-format="revealjs"}
-HTML 版本可使用逐步显示、演讲者备注和轻量交互；关键论证仍须在离线状态下完整可用。
+课堂使用的文件是 Quarto 生成的自包含 Reveal.js HTML；备用 PDF 是 Chromium 对这份 HTML 的打印视图，而不是另一套排版系统重新解释源文档。
+
+::: {.screen-only}
+这一段只在屏幕演示中出现。只有非关键的操作提示或交互提示才可以这样处理。
 :::
 
-::: {.content-visible when-format="beamer"}
-PDF 版本应保持静态自足；将任何依赖交互的结论改写成可打印的图、表或关键帧。
+::: {.print-only}
+这一段只在打印视图中出现。它可用于替代无法静态呈现的轻量交互提示，但不得改变论证内容。
 :::
 
 ## 小结

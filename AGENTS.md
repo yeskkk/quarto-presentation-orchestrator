@@ -82,7 +82,7 @@ Shared references belong under `tasks/<task-slug>/downloads/`, never inside one 
 
 ### worker1
 
-Spawn custom agent `worker1` only after its TASK-worker-1.md is complete. Give it the exact task slug, presentation ID, assignment path, draft source path, and relevant shared-reference paths. worker1 must author, inspect, and successfully render both formats before requesting review. A request is valid only when created by `qpres review request` and tied to a current source hash and successful render report.
+Spawn custom agent `worker1` only after its TASK-worker-1.md is complete. Give it the exact task slug, presentation ID, assignment path, draft source path, and relevant shared-reference paths. worker1 must author the canonical Reveal.js deck, generate the PDF from that exact HTML with Chromium, inspect both artifacts, and successfully complete the render report before requesting review. A request is valid only when created by `qpres review request` and tied to a current source hash and successful render report.
 
 ### worker2
 
@@ -115,9 +115,9 @@ A rejected presentation is not a user-facing milestone; route it back to worker1
 
 ## 8. Quarto production rules
 
-Use one canonical `.qmd` source for both `revealjs` HTML and `beamer` PDF whenever feasible. Use Quarto format-conditional blocks for genuinely format-specific material. HTML must be self-contained/offline-ready; download remote assets into the assigned source tree. Python figures must be reproducible from executable cells in the project virtual environment. Do not embed secrets, machine-specific absolute paths, or unlicensed assets.
+Use one canonical `.qmd` source that Quarto renders **once** to a self-contained/offline-ready Reveal.js HTML artifact. The fallback PDF must then be printed from that exact HTML in Reveal.js print mode through the project Playwright/Chromium backend; do not add Beamer, LaTeX, Marp, or a second presentation source. The render report must record the HTML SHA-256 as the PDF input hash. For small screen-versus-print differences, use local CSS media classes such as `.screen-only` and `.print-only`, never a divergent lecture. Download remote assets into the assigned source tree. Python figures must be reproducible from executable cells in the project virtual environment. Do not embed secrets, machine-specific absolute paths, or unlicensed assets.
 
-worker1 must inspect both rendered artifacts before review. worker2 must inspect them during substantive review. Once worker2 approves, its final render is a release build: it checks and fixes only mechanical failures. A semantic source change revokes approval and returns the work to worker1.
+worker1 must inspect both the classroom HTML and the Chromium-printed PDF before review. worker2 must inspect them during substantive review and verify that the PDF provenance hash equals the submitted HTML hash. Once worker2 approves, its final render is a release build: it checks and fixes only mechanical failures. A semantic source change revokes approval and returns the work to worker1.
 
 ## 9. Boundaries
 

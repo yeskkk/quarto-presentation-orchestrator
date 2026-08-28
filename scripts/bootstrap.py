@@ -21,18 +21,31 @@ def venv_python(root: Path) -> Path:
     return root / ".venv" / "bin" / "python"
 
 
-def run(command: list[str], cwd: Path) -> None:
+def run(command: list[str], cwd: Path, *, env: dict[str, str] | None = None) -> int:
     print("+", " ".join(str(part) for part in command), flush=True)
-    completed = subprocess.run(command, cwd=cwd, check=False)
-    if completed.returncode:
-        raise SystemExit(completed.returncode)
+    completed = subprocess.run(command, cwd=cwd, env=env, check=False)
+    return completed.returncode
+
+
+def require(command: list[str], cwd: Path, *, env: dict[str, str] | None = None) -> None:
+    returncode = run(command, cwd, env=env)
+    if returncode:
+        raise SystemExit(returncode)
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Create .venv and install qpres dependencies.")
+    parser = argparse.ArgumentParser(
+        description="Create .venv, install qpres dependencies, and provision Chromium."
+    )
     parser.add_argument("--recreate", action="store_true")
     parser.add_argument("--no-dev", action="store_true")
     parser.add_argument("--skip-pip-upgrade", action="store_true")
+    parser.add_argument("--skip-browser-install", action="store_true")
+    parser.add_argument(
+        "--browser-with-deps",
+        action="store_true",
+        help="Ask Playwright to install Chromium and supported Linux system dependencies.",
+    )
     parser.add_argument("--no-doctor", action="store_true")
     args = parser.parse_args()
 
@@ -52,9 +65,39 @@ def main() -> int:
     if not python.exists():
         raise SystemExit(f"Virtual-environment Python was not created: {python}")
     if not args.skip_pip_upgrade:
-        run([str(python), "-m", "pip", "install", "--upgrade", "pip", "setuptools", "wheel"], root)
+        require(
+            [
+                str(python),
+                "-m",
+                "pip",
+                "install",
+                "--upgrade",
+                "pip",
+                "setuptools",
+                "wheel",
+            ],
+            root,
+        )
     target = ".[dev]" if not args.no_dev else "."
-    run([str(python), "-m", "pip", "install", "--editable", target], root)
+    require([str(python), "-m", "pip", "install", "--editable", target], root)
+
+    browser_env = os.environ.copy()
+    browser_env.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(root / ".playwright-browsers"))
+    browser_install_ok: bool | None = None
+    browser_install_command: list[str] | None = None
+    if not args.skip_browser_install:
+        browser_install_command = [str(python), "-m", "playwright", "install"]
+        if args.browser_with_deps:
+            browser_install_command.append("--with-deps")
+        browser_install_command.append("chromium")
+        browser_install_ok = run(browser_install_command, root, env=browser_env) == 0
+        if not browser_install_ok:
+            print(
+                "WARNING: Playwright Chromium installation failed. Bootstrap will continue so "
+                "qpres doctor and Codex can diagnose the machine. Run `qpres browser install` "
+                "after fixing network or OS dependencies.",
+                file=sys.stderr,
+            )
 
     marker = {
         "completed_utc": utc_now(),
@@ -63,14 +106,18 @@ def main() -> int:
             [str(python), "-c", "import sys; print(sys.version.split()[0])"], text=True
         ).strip(),
         "development_dependencies": not args.no_dev,
+        "playwright_browsers_path": browser_env["PLAYWRIGHT_BROWSERS_PATH"],
+        "browser_install_attempted": not args.skip_browser_install,
+        "browser_install_ok": browser_install_ok,
+        "browser_install_command": browser_install_command,
     }
     (root / ".venv" / ".qpres-bootstrap.json").write_text(
         json.dumps(marker, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
     if not args.no_doctor:
-        run([str(python), "-m", "qpres", "doctor"], root)
+        run([str(python), "-m", "qpres", "doctor"], root, env=browser_env)
     print("\nPython environment is initialized.")
-    print("External tools reported missing by doctor must be installed before production rendering.")
+    print("Quarto, Codex, pdftotext, and any missing browser OS libraries remain system concerns.")
     return 0
 
 

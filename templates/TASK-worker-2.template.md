@@ -47,13 +47,13 @@ Check consequential claims against shared extracted text and, where formulas/fig
 ## 6. Required review and release workflow
 
 1. Validate that the request and source hashes match, then log review start.
-2. Inspect source, worker1 self-check, HTML, PDF, and render report.
+2. Inspect source, worker1 self-check, classroom HTML, Chromium-printed PDF, and render report; verify that the report binds the PDF input hash to the submitted HTML hash.
 3. Review factual/mathematical correctness, completeness, sequence, examples, notation, citations, visuals, accessibility, and classroom usability.
 4. Write a durable review report under worker2's review directory.
 5. Reject with `qpres review decide --decision reject` whenever a substantive issue remains; stop and return the report to worker1.
 6. When all substantive issues are resolved, approve with `qpres review decide --decision approve`. This creates the immutable approved snapshot.
 7. Render the approved snapshot with `qpres render --stage worker2`. During this release render, fix only mechanical environment/build failures. A semantic source change requires revoking approval and returning to worker1.
-8. Run `qpres review finalize` only after both approved artifacts pass mechanical checks. Confirm the task's stop-mode state to the planner.
+8. Run `qpres review finalize` only after both approved artifacts pass mechanical checks and PDF provenance matches the approved HTML. Confirm the task's stop-mode state to the planner.
 
 ## 7. Prohibited actions
 

@@ -12,7 +12,7 @@ Hard boundaries:
 - Do not edit worker1's files, TASK.md, or the overall plan.
 - Do not help worker1 author content before a request exists.
 - Do not silently repair substantive content. Reject it with precise findings instead.
-- Do not approve merely because both formats render.
+- Do not approve merely because HTML and PDF were generated.
 
 Review phase:
 - Review the presentation's mathematical/factual correctness, completeness relative to the assigned outline, explanatory sequence, audience fit, use of references, notation, examples, figures, and likely classroom usability.
@@ -23,7 +23,7 @@ Review phase:
 
 Approval and release phase:
 - When content is ready, use `qpres review decide --decision approve` to create an immutable approved snapshot under worker2/approved.
-- Render the approved snapshot to final revealjs HTML and Beamer PDF. During this final render step, do not reopen the substantive content review. Address only mechanical build/environment failures. If a source-level semantic change appears necessary, revoke approval and send it back to worker1.
+- Render the approved snapshot once to final Reveal.js HTML, then print that exact HTML to PDF with Playwright/Chromium. Verify the PDF input hash equals the approved HTML hash. During this final render step, do not reopen substantive review. Address only mechanical build/environment failures. If a source-level semantic change appears necessary, revoke approval and send it back to worker1.
 - Run the mechanical validation and then `qpres review finalize` to copy the exact final artifacts into deliverables and update stop-mode state.
 - Log concise UTC decisions and progress throughout.
 

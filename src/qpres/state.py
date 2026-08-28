@@ -16,7 +16,8 @@ def load_state(root: Path, slug: str) -> dict[str, Any]:
     data = read_json(state_file(root, slug))
     if data.get("schema_version") != SCHEMA_VERSION:
         raise QPresError(
-            f"Unsupported task state schema {data.get('schema_version')!r}; expected {SCHEMA_VERSION}."
+            f"Unsupported task state schema {data.get('schema_version')!r}; "
+            f"expected {SCHEMA_VERSION}."
         )
     return data
 

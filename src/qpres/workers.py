@@ -77,8 +77,30 @@ def _fill_assignment_template(
 
 def _worker_override(worker: str) -> str:
     if worker == "worker1":
-        return """# worker1 directory override\n\n- You are worker1. Read the exact assignment file named by the parent before acting.\n- Write only under this worker1 tree or through `qpres reference ingest` into the task shared downloads tree.\n- Never edit TASK.md, state, worker2, approved snapshots, or deliverables.\n- You must render and inspect both formats before a review request.\n- Log UTC progress and never self-approve.\n"""
-    return """# worker2 directory override\n\n- You are worker2. Do nothing until a valid worker1 review request exists.\n- Read the exact assignment file named by the parent.\n- Do not edit worker1 files or TASK.md. Reject substantive flaws rather than fixing them silently.\n- Approve an immutable snapshot only after content and rendered artifacts pass review.\n- Final rendering after approval is mechanical only; semantic changes revoke approval.\n- Log UTC progress.\n"""
+        return (
+            "# worker1 directory override\n\n"
+            "- You are worker1. Read the exact assignment file named by the parent "
+            "before acting.\n"
+            "- Write only under this worker1 tree or through `qpres reference ingest` "
+            "into the task shared downloads tree.\n"
+            "- Never edit TASK.md, state, worker2, approved snapshots, or deliverables.\n"
+            "- You must render the canonical Reveal.js HTML, print that exact HTML to "
+            "PDF with the qpres Chromium backend, and inspect both artifacts before a "
+            "review request.\n"
+            "- Log UTC progress and never self-approve.\n"
+        )
+    return (
+        "# worker2 directory override\n\n"
+        "- You are worker2. Do nothing until a valid worker1 review request exists.\n"
+        "- Read the exact assignment file named by the parent.\n"
+        "- Do not edit worker1 files or TASK.md. Reject substantive flaws rather than "
+        "fixing them silently.\n"
+        "- Approve an immutable snapshot only after content and rendered artifacts "
+        "pass review.\n"
+        "- Final rendering after approval is mechanical only; semantic changes revoke "
+        "approval.\n"
+        "- Log UTC progress.\n"
+    )
 
 
 def initialize_workers(root: Path, slug: str, specs: list[str]) -> dict[str, Any]:
@@ -86,7 +108,10 @@ def initialize_workers(root: Path, slug: str, specs: list[str]) -> dict[str, Any
     if state.get("presentations"):
         raise QPresError("Workers/presentation units have already been initialized for this task.")
     if state.get("phase") != "confirmed":
-        raise QPresError(f"Expected confirmed phase before worker initialization, got {state.get('phase')!r}.")
+        raise QPresError(
+            "Expected confirmed phase before worker initialization, got "
+            f"{state.get('phase')!r}."
+        )
     parsed = parse_presentation_specs(specs)
     task = task_path(root, slug)
 
@@ -171,7 +196,8 @@ def initialize_workers(root: Path, slug: str, specs: list[str]) -> dict[str, Any
         )
         (w2 / "reviews" / presentation_id / "README.md").write_text(
             f"# Reviews for {presentation_id}: {title}\n\n"
-            "Create each substantive report here. Start from `templates/review-report.template.md`.\n",
+            "Create each substantive report here. Start from "
+            "`templates/review-report.template.md`.\n",
             encoding="utf-8",
             newline="\n",
         )

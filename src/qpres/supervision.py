@@ -19,7 +19,12 @@ def _seconds_since(value: str | None) -> float | None:
     return max(0.0, (datetime.now(UTC) - parsed).total_seconds())
 
 
-def _last_relevant_log(root: Path, slug: str, worker: str, presentation_id: str) -> dict[str, Any] | None:
+def _last_relevant_log(
+    root: Path,
+    slug: str,
+    worker: str,
+    presentation_id: str,
+) -> dict[str, Any] | None:
     records = read_log_tail(log_file(root, slug, worker), count=100)
     relevant = [
         record

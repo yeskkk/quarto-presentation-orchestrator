@@ -20,3 +20,20 @@ $link-color: #2458a6;
 .reveal figure img {
   max-height: 62vh;
 }
+
+/* The PDF is Chromium's print view of this exact Reveal.js document. */
+@media screen {
+  .reveal .print-only {
+    display: none !important;
+  }
+}
+
+@media print {
+  .reveal .screen-only {
+    display: none !important;
+  }
+
+  .reveal .print-only {
+    display: block !important;
+  }
+}

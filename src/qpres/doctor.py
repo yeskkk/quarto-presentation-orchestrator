@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from qpres.browser_pdf import browser_status
 from qpres.util import executable, run_command, virtualenv_python
 
 
@@ -29,6 +30,7 @@ def doctor_report(root: Path) -> dict[str, Any]:
         "matplotlib",
         "numpy",
         "pandas",
+        "playwright",
         "plotly",
         "pypdf",
         "PyMuPDF",
@@ -44,22 +46,30 @@ def doctor_report(root: Path) -> dict[str, Any]:
         "quarto": _binary_check("quarto", root, ["--version"]),
         "pdftotext": _binary_check("pdftotext", root, ["-v"]),
         "tesseract": _binary_check("tesseract", root, ["--version"]),
-        "xelatex": _binary_check("xelatex", root, ["--version"]),
-        "lualatex": _binary_check("lualatex", root, ["--version"]),
         "git": _binary_check("git", root, ["--version"]),
     }
+    browser = browser_status(root, launch=True)
     required = {
         "python>=3.11": sys.version_info >= (3, 11),
         "codex": binaries["codex"]["found"],
         "quarto": binaries["quarto"]["found"],
         "jupyter": packages["jupyter"] is not None,
-        "latex": binaries["xelatex"]["found"] or binaries["lualatex"]["found"],
+        "playwright": packages["playwright"] is not None,
+        "chromium_pdf": browser["launch_ok"],
         "pdftotext": binaries["pdftotext"]["found"],
         "tesseract_optional": binaries["tesseract"]["found"],
     }
     blockers = [
         key
-        for key in ("python>=3.11", "codex", "quarto", "jupyter", "latex", "pdftotext")
+        for key in (
+            "python>=3.11",
+            "codex",
+            "quarto",
+            "jupyter",
+            "playwright",
+            "chromium_pdf",
+            "pdftotext",
+        )
         if not required[key]
     ]
     warnings: list[str] = []
@@ -69,6 +79,11 @@ def doctor_report(root: Path) -> dict[str, Any]:
         warnings.append("Project .venv was not found; run scripts/bootstrap.py.")
     if os.environ.get("QUARTO_PYTHON"):
         warnings.append(f"QUARTO_PYTHON is externally set to {os.environ['QUARTO_PYTHON']!r}.")
+    if not browser["launch_ok"]:
+        warnings.append(
+            "The Chromium PDF backend could not launch. Run `qpres browser install`; on a "
+            "supported Linux host, `qpres browser install --with-deps` may also be needed."
+        )
     return {
         "ok": not blockers,
         "blockers": blockers,
@@ -83,4 +98,5 @@ def doctor_report(root: Path) -> dict[str, Any]:
         },
         "packages": packages,
         "binaries": binaries,
+        "browser": browser,
     }

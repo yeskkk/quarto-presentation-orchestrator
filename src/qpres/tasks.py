@@ -159,7 +159,10 @@ def present_task(root: Path, slug: str) -> dict[str, Any]:
         slug,
         actor="planner",
         kind="decision",
-        message="Presented an exact TASK.md version to the user; waiting for explicit confirmation.",
+        message=(
+            "Presented an exact TASK.md version to the user; waiting for explicit "
+            "confirmation."
+        ),
         data={"task_sha256": digest, "path": relative_display(task_md, root)},
     )
     return state
@@ -173,7 +176,8 @@ def confirm_task(root: Path, slug: str) -> dict[str, Any]:
     current = sha256_file(task_md)
     if current != state.get("presented_task_sha256"):
         raise QPresError(
-            "TASK.md changed after it was presented. Run `qpres task present` again and obtain new approval."
+            "TASK.md changed after it was presented. Run `qpres task present` again "
+            "and obtain new approval."
         )
     presented_snapshot = task_path(root, slug) / "state" / "TASK.presented.md"
     if not presented_snapshot.is_file() or sha256_file(presented_snapshot) != current:

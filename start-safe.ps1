@@ -1,6 +1,9 @@
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $Root
+if (-not $env:PLAYWRIGHT_BROWSERS_PATH) {
+    $env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $Root ".playwright-browsers"
+}
 if (Get-Command py -ErrorAction SilentlyContinue) {
     & py -3 scripts/bootstrap.py
 } elseif (Get-Command python -ErrorAction SilentlyContinue) {

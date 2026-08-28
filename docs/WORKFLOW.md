@@ -18,12 +18,9 @@ TASK_DRAFT
   -> WORKING / COMPLETE
 ```
 
-`TASK.md` is hash-gated. `task present` records the version offered to the user. `task confirm` accepts only that exact hash. Every command that starts execution calls the gate again, so editing TASK.md later invalidates the confirmation.
+`TASK.md` is hash-gated. `task present` records the version offered to the user; `task confirm` accepts only that exact hash. Every command that starts execution checks the gate again, so later edits invalidate confirmation.
 
-The presented and confirmed texts are retained under `state/`. After worker initialization the
-overall plan is frozen; `task present` refuses an in-place rewrite. Use
-`qpres task restore-confirmed <slug>` after accidental drift. A materially different plan should
-be a new confirmed task until an explicit amendment/migration mechanism exists.
+Presented and confirmed texts are retained under `state/`. After worker initialization the overall plan is frozen. Use `qpres task restore-confirmed <slug>` after accidental drift. A materially different plan should become a new confirmed task until an explicit amendment protocol exists.
 
 ## Directory ownership
 
@@ -31,14 +28,12 @@ be a new confirmed task until an explicit amendment/migration mechanism exists.
 tasks/<slug>/
 ├── TASK.md
 ├── downloads/
-│   ├── originals/        retained source files
-│   ├── text/             shared worker corpus
-│   ├── metadata/         provenance and extraction reports
+│   ├── originals/
+│   ├── text/
+│   ├── metadata/
 │   └── INDEX.md
-├── logs/
-│   └── planner.jsonl
-├── state/
-│   └── task.json
+├── logs/planner.jsonl
+├── state/task.json
 ├── workers/
 │   ├── worker1/
 │   │   ├── assignments/<id>/TASK-worker-1.md
@@ -56,22 +51,28 @@ tasks/<slug>/
 └── deliverables/<id>/
 ```
 
-The separation is procedural and auditable rather than an operating-system security boundary. Since the selected Codex launch mode removes sandboxing, the agents technically inherit broad access. The CLI validates path ownership and immutable hashes, and `qpres audit` detects common boundary drift; use an isolated VM/container to obtain a real security boundary.
+This separation is procedural and auditable, not an operating-system security boundary. The selected unsandboxed Codex mode gives agents the permissions of the hosting account. Use an isolated VM/container for a real boundary.
 
 ## Review request integrity
 
-A worker1 request stores:
+A worker1 request stores and cross-checks:
 
-- source directory and source manifest hash;
-- render report path and hash;
-- request number and UTC timestamp;
-- presentation ID and task confirmation hash.
+- source directory and manifest hash;
+- render report and hash;
+- Reveal.js HTML and hash;
+- Chromium PDF and hash;
+- the HTML hash recorded as the PDF input hash;
+- request number, UTC timestamp, presentation ID, and confirmed TASK.md hash.
 
-The request record, source manifest, worker1 HTML/PDF, and render report are cross-hashed. The
-request record itself remains immutable; review decisions are separate records. Approval adds a
-state-bound approval-record hash, and finalization adds a state-bound release-record hash.
+The request record remains immutable; review decisions are separate records. Approval copies the exact reviewed source into worker2's approved tree and adds a state-bound approval-record hash. Finalization adds a state-bound release-record hash.
 
-worker2 cannot decide a request if the source has changed. Approval copies the exact request snapshot into worker2's approved tree. Finalization requires a valid approval record, successful approved-tree render report, HTML/PDF mechanical checks, and unchanged approved source.
+worker2 cannot decide a request after source or artifact drift. Finalization requires an unchanged approved source, a successful approved-tree render report, valid HTML/PDF mechanical checks, and this provenance invariant:
+
+```text
+formats.chromium_pdf.input_html_sha256
+    == formats.revealjs.artifact_sha256
+    == released html_sha256
+```
 
 ## Three-minute supervision
 
@@ -80,23 +81,72 @@ worker2 cannot decide a request if the source has changed. Approval copies the e
 - fresh log: continue;
 - more than 6 minutes without a relevant log: inspect and steer;
 - more than 9 minutes without a log, or repeated identical failures: consider stop/restart from checkpoint;
-- any boundary/hash violation: stop immediately, audit, and restart only after the state is repaired.
+- any boundary/hash violation: stop immediately, audit, and restart only after repair.
 
-These thresholds are heuristics. The binding requirement is that the planner checks at least every 180 seconds while workers are active.
+These thresholds are heuristics. The binding requirement is that the planner checks at intervals no greater than 180 seconds while workers are active.
 
 ## Rendering contract
 
-The standard source renders separately to:
+There is one canonical presentation source and one Quarto render:
 
-- `revealjs`: offline HTML with embedded resources;
-- `beamer`: PDF through XeLaTeX by default.
+```text
+presentation.qmd
+  -> quarto render --to revealjs
+  -> self-contained HTML
+  -> Playwright loads the exact self-contained HTML bytes into
+     an about:blank?print-pdf document
+  -> Chromium PDF
+```
 
-`qpres render` sets `QUARTO_PYTHON` to the repository virtual environment when available, captures stdout/stderr, finds the output artifacts, and validates basic structure. Mechanical validation is not content review.
+The PDF is not rendered by Quarto as a second format. No Beamer, LaTeX, Marp, or second Markdown source belongs in the standard pipeline.
 
-The source tree must be self-contained and contain no symlinks. A revealjs release fails
-mechanical validation when scripts, stylesheets, images, fonts, or other rendering resources are
-not embedded in the HTML. Ordinary external hyperlinks are allowed because they do not prevent
-the deck itself from rendering offline.
+`qpres render`:
+
+1. sets `QUARTO_PYTHON` and `JUPYTER_PYTHON` to the project virtual environment when available;
+2. copies the reviewed source into an isolated work directory;
+3. invokes Quarto exactly once with `--to revealjs`;
+4. checks that the HTML is a self-contained, offline-ready Reveal.js artifact;
+5. loads the exact single-file HTML with Playwright `page.set_content` on `about:blank?print-pdf`, avoiding localhost and `file:` navigation;
+6. waits for Reveal.js, fonts, images, MathJax, Plotly, and Mermaid as far as the backend can observe them;
+7. prints PDF with backgrounds and CSS page size;
+8. validates basic PDF structure and requires the browser-read input hash to equal the Reveal.js artifact hash.
+
+`--format pdf` still performs the HTML step and retains the HTML because it is the PDF's auditable input. `--format html` does not produce a complete reviewable pair.
+
+The source tree must contain no symlinks. Remote scripts, stylesheets, images, fonts, videos, or other rendering resources block release; ordinary external hyperlinks are allowed because they do not prevent the deck itself from rendering offline.
+
+The standard Quarto template sets:
+
+```yaml
+pdf-separate-fragments: false
+pdf-max-pages-per-slide: 1
+```
+
+This makes the PDF a compact static fallback. It also means overfull slides can be clipped rather than continued onto another page, so human inspection remains mandatory.
+
+`screen-only` and `print-only` CSS classes may handle small static adaptations. They must not create divergent instructional content.
+
+## Browser contract
+
+Bootstrap installs the Playwright Python package and normally provisions its matching Chromium build under `.playwright-browsers/`. If that browser is unavailable, the backend can use a discoverable system Chromium, Chrome, or Edge. The printer uses Playwright `set_content` on an `about:blank?print-pdf` document because the release HTML has already passed the single-file resource check; this also avoids depending on loopback HTTP or local-file navigation.
+
+Overrides:
+
+```text
+QPRES_BROWSER_EXECUTABLE=/absolute/path/to/browser
+QPRES_BROWSER_CHANNEL=chrome
+PLAYWRIGHT_BROWSERS_PATH=/custom/cache
+```
+
+Commands:
+
+```text
+qpres browser status
+qpres browser install
+qpres browser install --with-deps
+```
+
+`--with-deps` is intended only for supported Linux hosts and may invoke a system package manager. It is not an ordinary worker action.
 
 ## Reference extraction contract
 
@@ -108,4 +158,4 @@ the deck itself from rendering offline.
 4. when extraction remains sparse and OCR mode is `auto`, renders pages with PyMuPDF and calls Tesseract;
 5. writes UTF-8 text and provenance metadata into the shared task downloads tree.
 
-OCR is a last resort. Mathematical formulas and diagrams require checking against the original PDF; extracted text is an access layer, not an authoritative substitute.
+OCR is a last resort. Mathematical formulas, diagrams, pagination, and exact quotations require checking the retained original PDF.

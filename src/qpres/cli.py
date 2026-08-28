@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from qpres.audit import audit_task
+from qpres.browser_pdf import browser_status, install_chromium
 from qpres.doctor import doctor_report
 from qpres.logs import append_log
 from qpres.references import ingest_reference
@@ -50,6 +51,18 @@ def _human_doctor(report: dict[str, Any]) -> None:
     print("\nPython packages:")
     for name, version in report["packages"].items():
         print(f"  [{'OK' if version else 'MISSING':7}] {name}: {version or '-'}")
+    browser = report["browser"]
+    print("\nChromium PDF backend:")
+    browser_mark = "OK" if browser["launch_ok"] else "MISSING"
+    print(
+        f"  [{browser_mark:7}] executable: "
+        f"{browser.get('executable') or '-'}"
+    )
+    print(f"  browsers path: {browser.get('browsers_path') or '-'}")
+    if browser.get("browser_version"):
+        print(f"  browser version: {browser['browser_version']}")
+    if browser.get("error"):
+        print(f"  error: {browser['error']}")
     if report["warnings"]:
         print("\nWarnings:")
         for warning in report["warnings"]:
@@ -70,6 +83,14 @@ def _build_parser() -> argparse.ArgumentParser:
     doctor = commands.add_parser("doctor", help="Check external tools and Python environment.")
     doctor.add_argument("--json", action="store_true")
     doctor.add_argument("--strict", action="store_true", help="Exit nonzero when blockers exist.")
+
+    browser = commands.add_parser("browser", help="Manage the Chromium PDF backend.")
+    browser_sub = browser.add_subparsers(dest="browser_command", required=True)
+    browser_status_parser = browser_sub.add_parser("status")
+    browser_status_parser.add_argument("--json", action="store_true")
+    browser_install = browser_sub.add_parser("install")
+    browser_install.add_argument("--with-deps", action="store_true")
+    browser_install.add_argument("--timeout", type=int, default=1800)
 
     task = commands.add_parser("task", help="Create and manage confirmed task plans.")
     task_sub = task.add_subparsers(dest="task_command", required=True)
@@ -116,10 +137,23 @@ def _build_parser() -> argparse.ArgumentParser:
     log_sub = log.add_subparsers(dest="log_command", required=True)
     log_add = log_sub.add_parser("add")
     log_add.add_argument("slug")
-    log_add.add_argument("--actor", choices=["planner", "worker1", "worker2", "system"], required=True)
+    log_add.add_argument(
+        "--actor",
+        choices=["planner", "worker1", "worker2", "system"],
+        required=True,
+    )
     log_add.add_argument(
         "--kind",
-        choices=["decision", "progress", "check", "warning", "error", "restart", "review", "render"],
+        choices=[
+            "decision",
+            "progress",
+            "check",
+            "warning",
+            "error",
+            "restart",
+            "review",
+            "render",
+        ],
         required=True,
     )
     log_add.add_argument("--presentation")
@@ -168,7 +202,10 @@ def _build_parser() -> argparse.ArgumentParser:
     review_status_parser.add_argument("slug")
     review_status_parser.add_argument("--presentation")
 
-    supervise = commands.add_parser("supervise", help="Inspect worker logs and restart/steer signals.")
+    supervise = commands.add_parser(
+        "supervise",
+        help="Inspect worker logs and restart/steer signals.",
+    )
     supervise.add_argument("slug")
     supervise.add_argument("--record", action="store_true")
     supervise.add_argument("--json", action="store_true")
@@ -193,6 +230,28 @@ def main(argv: list[str] | None = None) -> int:
             _json(report) if args.json else _human_doctor(report)
             return 1 if args.strict and not report["ok"] else 0
 
+        if args.command == "browser":
+            if args.browser_command == "status":
+                result = browser_status(root, launch=True)
+                if args.json:
+                    _json(result)
+                else:
+                    print(f"Chromium PDF backend: {'READY' if result['launch_ok'] else 'BLOCKED'}")
+                    print(f"Executable: {result.get('executable') or '-'}")
+                    print(f"Browser cache: {result.get('browsers_path') or '-'}")
+                    if result.get("browser_version"):
+                        print(f"Version: {result['browser_version']}")
+                    if result.get("error"):
+                        print(f"Error: {result['error']}")
+                return 0 if result["launch_ok"] else 1
+            result = install_chromium(
+                root,
+                with_deps=args.with_deps,
+                timeout=args.timeout,
+            )
+            _json(result)
+            return 0 if result["ok"] else 1
+
         if args.command == "task":
             if args.task_command == "init":
                 slug, path = create_task(
@@ -215,7 +274,8 @@ def main(argv: list[str] | None = None) -> int:
                     for item in result:
                         print(
                             f"{item.get('task_slug')}: phase={item.get('phase')} "
-                            f"gate={'yes' if item.get('gate_ok') else 'no'} title={item.get('title', '-')!r}"
+                            f"gate={'yes' if item.get('gate_ok') else 'no'} "
+                            f"title={item.get('title', '-')!r}"
                         )
             elif args.task_command == "present":
                 state = present_task(root, args.slug)
@@ -245,7 +305,8 @@ def main(argv: list[str] | None = None) -> int:
                 else:
                     print(f"Task: {result['task_slug']} — {result['title']}")
                     print(f"Phase: {result['phase']}")
-                    print(f"Gate: {'PASS' if result['gate_ok'] else 'FAIL'} — {result['gate_message']}")
+                    gate_mark = "PASS" if result["gate_ok"] else "FAIL"
+                    print(f"Gate: {gate_mark} — {result['gate_message']}")
                     for item in result.get("presentations", []):
                         print(f"  {item['id']}: {item['status']} — {item['title']}")
             elif args.task_command == "continue":
@@ -275,7 +336,13 @@ def main(argv: list[str] | None = None) -> int:
                     message=args.message,
                     data={"status": args.status},
                 )
-                status_path = task_path(root, args.slug) / "workers" / args.worker / "state" / "status.json"
+                status_path = (
+                    task_path(root, args.slug)
+                    / "workers"
+                    / args.worker
+                    / "state"
+                    / "status.json"
+                )
                 write_json_atomic(
                     status_path,
                     {

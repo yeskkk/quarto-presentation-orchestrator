@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from qpres.state import load_state
+from qpres.rendering import RENDER_PIPELINE
 from qpres.tasks import gate_status
 from qpres.util import directory_manifest, read_json, sha256_file, task_path, text_placeholders
 from qpres.workers import assignment_path
@@ -60,7 +60,10 @@ def audit_task(root: Path, slug: str) -> dict[str, Any]:
                         {
                             "severity": "error",
                             "area": "review",
-                            "message": f"Current request record hash mismatch for {pid} request {request_no}.",
+                            "message": (
+                                "Current request record hash mismatch for "
+                                f"{pid} request {request_no}."
+                            ),
                         }
                     )
                 request = read_json(request_path)
@@ -72,7 +75,10 @@ def audit_task(root: Path, slug: str) -> dict[str, Any]:
                         {
                             "severity": "error",
                             "area": "review",
-                            "message": f"Request snapshot hash mismatch for {pid} request {request_no}.",
+                            "message": (
+                                "Request snapshot hash mismatch for "
+                                f"{pid} request {request_no}."
+                            ),
                         }
                     )
         if presentation.get("status") in {"content_approved", "finalized"}:
@@ -87,7 +93,10 @@ def audit_task(root: Path, slug: str) -> dict[str, Any]:
                 )
             elif approval_path.exists():
                 expected_approval_hash = presentation.get("approval_record_sha256")
-                if not expected_approval_hash or sha256_file(approval_path) != expected_approval_hash:
+                if (
+                    not expected_approval_hash
+                    or sha256_file(approval_path) != expected_approval_hash
+                ):
                     issues.append(
                         {
                             "severity": "error",
@@ -130,7 +139,10 @@ def audit_task(root: Path, slug: str) -> dict[str, Any]:
                 release = read_json(release_path)
                 for kind in ("html", "pdf"):
                     artifact = root / release[kind]
-                    if not artifact.exists() or sha256_file(artifact) != release.get(f"{kind}_sha256"):
+                    if (
+                        not artifact.exists()
+                        or sha256_file(artifact) != release.get(f"{kind}_sha256")
+                    ):
                         issues.append(
                             {
                                 "severity": "error",
@@ -138,6 +150,25 @@ def audit_task(root: Path, slug: str) -> dict[str, Any]:
                                 "message": f"Final {kind} hash mismatch for {pid}.",
                             }
                         )
+                if release.get("pdf_input_html_sha256") != release.get("html_sha256"):
+                    issues.append(
+                        {
+                            "severity": "error",
+                            "area": "release",
+                            "message": (
+                                "Final PDF provenance does not match the released HTML "
+                                f"for {pid}."
+                            ),
+                        }
+                    )
+                if release.get("render_pipeline") != RENDER_PIPELINE:
+                    issues.append(
+                        {
+                            "severity": "error",
+                            "area": "release",
+                            "message": f"Final render pipeline is unexpected for {pid}.",
+                        }
+                    )
 
     protected_path = task / "state" / "protected-manifest.json"
     if protected_path.exists():
@@ -145,14 +176,20 @@ def audit_task(root: Path, slug: str) -> dict[str, Any]:
         for entry in protected.get("entries", []):
             path = root / entry["path"]
             if "manifest" in entry:
-                if not path.is_dir() or directory_manifest(path, exclude_suffixes=())["sha256"] != entry[
-                    "manifest"
-                ]["sha256"]:
+                current_manifest = (
+                    directory_manifest(path, exclude_suffixes=())["sha256"]
+                    if path.is_dir()
+                    else None
+                )
+                if current_manifest != entry["manifest"]["sha256"]:
                     issues.append(
                         {
                             "severity": "warning",
                             "area": "boundary",
-                            "message": f"Protected directory changed after worker initialization: {entry['path']}",
+                            "message": (
+                                "Protected directory changed after worker initialization: "
+                                f"{entry['path']}"
+                            ),
                         }
                     )
             else:
@@ -161,7 +198,10 @@ def audit_task(root: Path, slug: str) -> dict[str, Any]:
                         {
                             "severity": "warning",
                             "area": "boundary",
-                            "message": f"Protected file changed after worker initialization: {entry['path']}",
+                            "message": (
+                                "Protected file changed after worker initialization: "
+                                f"{entry['path']}"
+                            ),
                         }
                     )
 

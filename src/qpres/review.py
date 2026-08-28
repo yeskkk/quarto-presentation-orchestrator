@@ -5,7 +5,15 @@ from pathlib import Path
 from typing import Any
 
 from qpres.logs import append_log
-from qpres.rendering import _check_html, _check_pdf, source_and_build_paths
+from qpres.rendering import (
+    HTML_FORMAT_KEY,
+    PDF_FORMAT_KEY,
+    RELEASE_FORMAT_KEYS,
+    RENDER_PIPELINE,
+    _check_html,
+    _check_pdf,
+    source_and_build_paths,
+)
 from qpres.state import get_presentation, load_state, save_state
 from qpres.tasks import require_gate
 from qpres.util import (
@@ -39,14 +47,27 @@ def _request_record(root: Path, slug: str, presentation_id: str, number: int) ->
     return _request_root(root, slug, presentation_id, number) / "request.json"
 
 
-def _require_both_render_formats(report: dict[str, Any]) -> None:
+def _require_release_artifacts(report: dict[str, Any]) -> None:
+    if report.get("pipeline") != RENDER_PIPELINE:
+        raise QPresError(
+            f"Render report uses an unexpected pipeline: {report.get('pipeline')!r}."
+        )
     formats = report.get("formats", {})
-    missing = [name for name in ("revealjs", "beamer") if name not in formats]
+    missing = [name for name in RELEASE_FORMAT_KEYS if name not in formats]
     if missing:
         raise QPresError(f"Render report is missing required formats: {', '.join(missing)}")
-    failed = [name for name in ("revealjs", "beamer") if not formats[name].get("check", {}).get("ok")]
+    failed = [
+        name for name in RELEASE_FORMAT_KEYS if not formats[name].get("check", {}).get("ok")
+    ]
     if failed or not report.get("success"):
         raise QPresError(f"Render report has failing formats: {', '.join(failed) or 'unknown'}")
+    html_hash = formats[HTML_FORMAT_KEY].get("artifact_sha256")
+    pdf_input_hash = formats[PDF_FORMAT_KEY].get("input_html_sha256")
+    if not html_hash or pdf_input_hash != html_hash:
+        raise QPresError(
+            "PDF provenance check failed: the Chromium PDF was not recorded as being printed "
+            "from the exact reviewed Reveal.js HTML artifact."
+        )
 
 
 def request_review(
@@ -64,7 +85,8 @@ def request_review(
     presentation = get_presentation(state, presentation_id)
     if presentation.get("status") not in {"assigned", "changes_requested"}:
         raise QPresError(
-            f"Presentation status {presentation.get('status')!r} cannot submit a new review request."
+            f"Presentation status {presentation.get('status')!r} cannot submit a "
+            "new review request."
         )
     assignment = check_assignment(root, slug, "worker1", presentation_id)
     if not assignment["ready"]:
@@ -79,12 +101,18 @@ def request_review(
 
     render_report_path = build / "render-report-worker1.json"
     render_report = read_json(render_report_path)
-    _require_both_render_formats(render_report)
+    _require_release_artifacts(render_report)
     if render_report.get("source_manifest_sha256") != source_manifest["sha256"]:
-        raise QPresError("Source changed after the successful worker1 render. Rerender before review.")
+        raise QPresError(
+            "Source changed after the successful worker1 render. Rerender before review."
+        )
 
     default_self_check = expected_source.parent / "SELF-CHECK.md"
-    self_check = self_check_override.resolve() if self_check_override else default_self_check.resolve()
+    self_check = (
+        self_check_override.resolve()
+        if self_check_override
+        else default_self_check.resolve()
+    )
     ensure_within(self_check, expected_source.parent, label="self-check")
     if not self_check.is_file():
         raise QPresError(f"worker1 self-check is missing: {self_check}")
@@ -107,12 +135,13 @@ def request_review(
         artifact = build / f"{presentation_id}{suffix}"
         if not artifact.is_file():
             raise QPresError(f"Successful render report exists but artifact is missing: {artifact}")
-        target = "revealjs" if suffix == ".html" else "beamer"
+        target = HTML_FORMAT_KEY if suffix == ".html" else PDF_FORMAT_KEY
         reported_hash = render_report["formats"][target].get("artifact_sha256")
         actual_hash = sha256_file(artifact)
         if not reported_hash or reported_hash != actual_hash:
             raise QPresError(
-                f"{target} artifact changed after the successful worker1 render. Rerender before review."
+                f"{target} artifact changed after the successful worker1 render. "
+                "Rerender before review."
             )
         shutil.copy2(artifact, request_root / "rendered" / artifact.name)
         artifact_hashes[suffix] = actual_hash
@@ -121,7 +150,7 @@ def request_review(
     if snapshot_manifest["sha256"] != source_manifest["sha256"]:
         raise QPresError("Request snapshot hash differs from worker1 source hash.")
     request = {
-        "schema_version": 1,
+        "schema_version": 2,
         "task_slug": slug,
         "presentation_id": presentation_id,
         "request_number": number,
@@ -141,6 +170,10 @@ def request_review(
         "html_sha256": artifact_hashes[".html"],
         "pdf_path": relative_display(request_root / "rendered" / f"{presentation_id}.pdf", root),
         "pdf_sha256": artifact_hashes[".pdf"],
+        "pdf_input_html_sha256": render_report["formats"][PDF_FORMAT_KEY][
+            "input_html_sha256"
+        ],
+        "render_pipeline": render_report.get("pipeline"),
         "status": "pending",
     }
     request_record = request_root / "request.json"
@@ -176,7 +209,7 @@ def _validate_request_snapshot(root: Path, request: dict[str, Any]) -> Path:
     if not report_path.is_file() or sha256_file(report_path) != request.get("render_report_sha256"):
         raise QPresError("Request render report is missing or changed.")
     report = read_json(report_path)
-    _require_both_render_formats(report)
+    _require_release_artifacts(report)
     if report.get("source_manifest_sha256") != request.get("source_manifest_sha256"):
         raise QPresError("Request render report does not correspond to the submitted source hash.")
     for kind in ("html", "pdf"):
@@ -184,9 +217,11 @@ def _validate_request_snapshot(root: Path, request: dict[str, Any]) -> Path:
         expected = request.get(f"{kind}_sha256")
         if not artifact.is_file() or not expected or sha256_file(artifact) != expected:
             raise QPresError(f"Request {kind.upper()} artifact is missing or changed.")
-        target = "revealjs" if kind == "html" else "beamer"
+        target = HTML_FORMAT_KEY if kind == "html" else PDF_FORMAT_KEY
         if report["formats"][target].get("artifact_sha256") != expected:
             raise QPresError(f"Request {kind.upper()} hash differs from its render report.")
+    if request.get("pdf_input_html_sha256") != request.get("html_sha256"):
+        raise QPresError("Request PDF provenance hash does not match the frozen HTML hash.")
     return source
 
 
@@ -238,7 +273,7 @@ def decide_review(
         canonical_report = report
 
     decision_record: dict[str, Any] = {
-        "schema_version": 1,
+        "schema_version": 2,
         "task_slug": slug,
         "presentation_id": presentation_id,
         "request_number": request_number,
@@ -252,7 +287,10 @@ def decide_review(
     if decision == "reject":
         presentation["status"] = "changes_requested"
         presentation["current_request"] = request_number
-        write_json_atomic(review_dir / f"decision-request-{request_number:04d}.json", decision_record)
+        write_json_atomic(
+            review_dir / f"decision-request-{request_number:04d}.json",
+            decision_record,
+        )
         save_state(root, slug, state)
         append_log(
             root,
@@ -302,7 +340,10 @@ def decide_review(
         actor="worker2",
         kind="review",
         presentation_id=presentation_id,
-        message=f"Approved request {request_number} and created an immutable approved source snapshot.",
+        message=(
+            f"Approved request {request_number} and created an immutable approved "
+            "source snapshot."
+        ),
         data={
             "approval": relative_display(approved_root / "approval.json", root),
             "source_sha256": approved_manifest["sha256"],
@@ -372,7 +413,7 @@ def finalize_review(root: Path, slug: str, presentation_id: str) -> dict[str, An
         )
     render_report_path = approved_root / "build" / "render-report-worker2.json"
     render_report = read_json(render_report_path)
-    _require_both_render_formats(render_report)
+    _require_release_artifacts(render_report)
     if render_report.get("source_manifest_sha256") != current_manifest["sha256"]:
         raise QPresError("Final render report does not correspond to the approved source hash.")
 
@@ -380,7 +421,7 @@ def finalize_review(root: Path, slug: str, presentation_id: str) -> dict[str, An
     pdf = approved_root / "build" / f"{presentation_id}.pdf"
     if not html.is_file() or not pdf.is_file():
         raise QPresError("Approved HTML or PDF artifact is missing.")
-    for target, artifact in (("revealjs", html), ("beamer", pdf)):
+    for target, artifact in ((HTML_FORMAT_KEY, html), (PDF_FORMAT_KEY, pdf)):
         expected_artifact_hash = render_report["formats"][target].get("artifact_sha256")
         if not expected_artifact_hash or sha256_file(artifact) != expected_artifact_hash:
             raise QPresError(f"Approved {target} artifact changed after the final render.")
@@ -406,7 +447,7 @@ def finalize_review(root: Path, slug: str, presentation_id: str) -> dict[str, An
     shutil.copy2(render_report_path, deliverable / "render-report.json")
 
     release = {
-        "schema_version": 1,
+        "schema_version": 2,
         "task_slug": slug,
         "presentation_id": presentation_id,
         "title": presentation.get("title"),
@@ -417,6 +458,10 @@ def finalize_review(root: Path, slug: str, presentation_id: str) -> dict[str, An
         "html_sha256": sha256_file(deliverable / html.name),
         "pdf": relative_display(deliverable / pdf.name, root),
         "pdf_sha256": sha256_file(deliverable / pdf.name),
+        "pdf_input_html_sha256": render_report["formats"][PDF_FORMAT_KEY][
+            "input_html_sha256"
+        ],
+        "render_pipeline": render_report.get("pipeline"),
         "source": relative_display(deliverable / "source", root),
         "review": relative_display(deliverable / "REVIEW.md", root),
     }
@@ -431,7 +476,11 @@ def finalize_review(root: Path, slug: str, presentation_id: str) -> dict[str, An
         "release": relative_display(deliverable / "release.json", root),
     }
     presentation["release_record_sha256"] = release_record_sha256
-    remaining = [item for item in state.get("presentations", []) if item.get("status") != "finalized"]
+    remaining = [
+        item
+        for item in state.get("presentations", [])
+        if item.get("status") != "finalized"
+    ]
     if not remaining:
         state["phase"] = "complete"
     elif state.get("stop_mode") == "each":
@@ -445,7 +494,10 @@ def finalize_review(root: Path, slug: str, presentation_id: str) -> dict[str, An
         actor="worker2",
         kind="review",
         presentation_id=presentation_id,
-        message="Finalized approved HTML/PDF and copied release artifacts to deliverables.",
+        message=(
+            "Finalized approved Reveal.js HTML and its Chromium-printed PDF, "
+            "then copied release artifacts to deliverables."
+        ),
         data={"html": release["html"], "pdf": release["pdf"], "next_phase": state["phase"]},
     )
     return release

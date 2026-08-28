@@ -2,6 +2,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
+export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$ROOT/.playwright-browsers}"
 PYTHON_BIN="${PYTHON_BIN:-python3}"
 "$PYTHON_BIN" scripts/bootstrap.py
 export QPRES_ROOT="$ROOT"

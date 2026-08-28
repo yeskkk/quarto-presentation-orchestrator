@@ -65,7 +65,7 @@ Each approved presentation must provide:
 
 - one canonical Quarto source tree;
 - a self-contained/offline-ready revealjs HTML presentation;
-- a Beamer PDF fallback presentation;
+- a PDF fallback printed by Chromium from the exact approved Reveal.js HTML;
 - reproducible Python code and local assets;
 - a worker1 render report, worker2 review report, approval record, final render report, and UTC logs.
 
@@ -81,7 +81,7 @@ The main agent is the planner and supervisor. It writes this plan and the worker
 
 - Model: `gpt-5.6-sol`
 - Reasoning effort: `max`
-- Role: create the assigned content and Quarto source, inspect both outputs, resolve all render errors, and submit a hash-bound review request.
+- Role: create the assigned content and canonical Reveal.js source, inspect the HTML and its Chromium-printed PDF, resolve all pipeline errors, and submit a hash-bound review request.
 - It may not self-approve, edit worker2 files, alter this plan, or write deliverables.
 
 ### worker2 — independent reviewer and releaser

@@ -17,7 +17,7 @@
 
 [[AUDIENCE_AND_SEQUENCE_CHECKS]]
 
-## HTML/PDF inspection
+## HTML→Chromium-PDF inspection and provenance
 
 [[ARTIFACT_INSPECTION]]
 

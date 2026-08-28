@@ -48,10 +48,10 @@ Use the extracted UTF-8 text under the shared downloads tree for searching and q
 ## 6. Required production workflow
 
 1. Log start and create/checkpoint the source tree under the exact worker1 path.
-2. Author one canonical `.qmd` source for revealjs and Beamer, using format-conditional content only when needed.
+2. Author one canonical `.qmd` source for Reveal.js. Quarto must render it once to self-contained HTML; the PDF must be printed from that exact HTML by the qpres Playwright/Chromium backend.
 3. Store every image, font-independent asset, bibliography, include, and data file locally in the source tree; do not depend on network access during class.
 4. Execute Python through the project `.venv`; keep figures reproducible and deterministic where practical.
-5. Render both formats with `qpres render --stage worker1` until the command and its mechanical checks succeed.
+5. Run `qpres render --stage worker1 --format both` until Quarto HTML generation, Chromium PDF printing, provenance hashing, and all mechanical checks succeed.
 6. Inspect the actual HTML and PDF content. Correct clipping, overflow, missing glyphs, equations, citations, code output, figure legibility, and sequencing.
 7. Write a concise self-check note and submit only with `qpres review request`.
 8. Freeze the submitted snapshot while it is under review. On rejection, address all findings, rerender, inspect, and submit a new request.
@@ -62,7 +62,7 @@ Use the extracted UTF-8 text under the shared downloads tree for searching and q
 - Do not approve your own presentation or impersonate worker2.
 - Do not ask the end user to resolve ordinary execution details; report material ambiguity to the planner.
 - Do not bypass access controls, invent references, claim to have inspected an artifact you did not open, or conceal render warnings that affect output.
-- Do not maintain separate drifting HTML and PDF lectures unless the assignment explicitly authorizes it.
+- Do not add Beamer, LaTeX, Marp, or a second drifting source for PDF. Small print-only adaptations must stay in the canonical source and preserve the same instructional content.
 
 ## 8. Acceptance checklist
 
