@@ -1,0 +1,109 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "qpres://schemas/deck-manifest.schema.json",
+  "title": "QPres canonical deck manifest",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "presentation_id",
+    "slides",
+    "counts",
+    "validation"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "presentation_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "slides": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "lesson",
+          "kind",
+          "concept_chain",
+          "semantic_objects",
+          "examples",
+          "assets",
+          "source_refs"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "lesson": {
+            "type": "string",
+            "minLength": 1
+          },
+          "kind": {
+            "enum": [
+              "core",
+              "support"
+            ]
+          },
+          "concept_chain": {
+            "type": "string",
+            "minLength": 1
+          },
+          "semantic_objects": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "examples": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "assets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "source_refs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    "counts": {
+      "type": "object",
+      "required": [
+        "core",
+        "support",
+        "actual_total"
+      ],
+      "properties": {
+        "core": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "support": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "actual_total": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "validation": {
+      "type": "object"
+    }
+  },
+  "additionalProperties": true
+}

@@ -1,0 +1,103 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "qpres://schemas/review-finding.schema.json",
+  "title": "QPres review findings document",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "findings"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "title": "Initial or final finding",
+            "type": "object",
+            "required": [
+              "id",
+              "severity",
+              "location",
+              "issue",
+              "learner_impact",
+              "acceptance_criteria",
+              "verification_method"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 3
+              },
+              "severity": {
+                "enum": [
+                  "critical",
+                  "major",
+                  "minor"
+                ]
+              },
+              "location": {
+                "type": "string",
+                "minLength": 1
+              },
+              "issue": {
+                "type": "string",
+                "minLength": 1
+              },
+              "learner_impact": {
+                "type": "string",
+                "minLength": 1
+              },
+              "acceptance_criteria": {
+                "type": "string",
+                "minLength": 1
+              },
+              "verification_method": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": true
+          },
+          {
+            "title": "Incremental finding status",
+            "type": "object",
+            "required": [
+              "id",
+              "status",
+              "rationale",
+              "verification"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 3
+              },
+              "status": {
+                "enum": [
+                  "resolved",
+                  "still-open",
+                  "withdrawn",
+                  "insisted"
+                ]
+              },
+              "rationale": {
+                "type": "string",
+                "minLength": 1
+              },
+              "verification": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": true
+          }
+        ]
+      }
+    }
+  },
+  "additionalProperties": false
+}

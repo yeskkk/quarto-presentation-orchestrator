@@ -1,0 +1,18 @@
+schema_version: 1
+presentation_id: "[[PRESENTATION_ID]]"
+slides:
+  - id: "[[SLIDE_ID]]"
+    lesson: "[[LESSON_ID]]"
+    kind: core
+    concept_chain: "[[CONCEPT_CHAIN_ID]]"
+    semantic_objects: ["[[SEMANTIC_OBJECT_ID]]"]
+    examples: ["[[EXAMPLE_ID]]"]
+    assets: ["[[ASSET_ID]]"]
+    source_refs: ["[[SOURCE_REF]]"]
+counts:
+  core: [[CORE_COUNT]]
+  support: [[SUPPORT_COUNT]]
+  actual_total: [[ACTUAL_TOTAL]]
+validation:
+  qmd_slide_ids_checked: true
+  human_maps_cross_checked: true

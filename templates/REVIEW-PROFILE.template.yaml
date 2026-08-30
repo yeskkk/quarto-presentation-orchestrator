@@ -1,0 +1,31 @@
+schema_version: 1
+hard_rule: exactly_three_substantive_rounds
+rounds:
+  - id: initial
+    scope: full_deck
+    channels: [language, domain_accuracy, layout, pedagogy, audience]
+    new_findings_allowed: true
+  - id: incremental
+    scope: prior_findings_author_response_changed_sections_and_direct_dependencies
+    channels: [language, domain_accuracy, layout, pedagogy, audience]
+    new_findings_allowed: false
+  - id: final
+    scope: full_deck
+    channels: [language, domain_accuracy, layout, pedagogy, audience]
+    new_findings_allowed: true
+terminal_revision:
+  performed_by: deck-integrator
+  fourth_substantive_review_forbidden: true
+terminal_closure:
+  performed_by: release-coordinator
+  scope: all_findings_still_unresolved_after_any_of_the_three_rounds_and_mechanical_release_only
+artifact_review:
+  screenshots_forbidden: true
+  allowed_evidence:
+    - qmd_source
+    - html_dom
+    - computed_styles
+    - element_bounds
+    - console_and_resource_requests
+    - pdf_object_structure
+    - pdf_text_extraction

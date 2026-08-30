@@ -1,26 +1,20 @@
-# Review report — [[PRESENTATION_ID]] request [[REQUEST_NUMBER]]
+# Specialist review report
 
-- Reviewer: worker2
-- UTC started: [[UTC_STARTED]]
-- Submitted source hash: `[[SOURCE_HASH]]`
-- Decision: [[DECISION]]
+- Presentation: [[PRESENTATION_ID]]
+- Request: [[REQUEST_NUMBER]]
+- Round: [[REVIEW_ROUND]]
+- Channel: [[REVIEW_CHANNEL]]
+- Scope actually checked: [[CHECKED_SCOPE]]
+- Screenshots/model vision used: no
 
-## Blocking findings
+## Summary
 
-[[BLOCKING_FINDINGS_OR_NONE]]
+[[SUMMARY]]
 
-## Correctness and reference checks
+## Findings
 
-[[CORRECTNESS_CHECKS]]
+[[FINDING_SUMMARY_OR_NONE]]
 
-## Explanatory architecture and audience fit
+## Evidence and limits
 
-[[AUDIENCE_AND_SEQUENCE_CHECKS]]
-
-## HTML→Chromium-PDF inspection and provenance
-
-[[ARTIFACT_INSPECTION]]
-
-## Required revisions or approval rationale
-
-[[REVISIONS_OR_APPROVAL_RATIONALE]]
+[[EVIDENCE_AND_LIMITS]]

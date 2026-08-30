@@ -1,444 +1,428 @@
-# Quarto Presentation Orchestrator
+# Quarto Presentation Orchestrator 0.3
 
-这是一个面向 **Codex CLI + Quarto** 的 presentation 制作项目骨架。它把任务规划、用户确认、内容制作、独立审核、HTML/PDF 发布、共享参考文献、UTC 日志与三分钟监督检查组织成一个可审计的状态机。
+这是一个面向 Codex 的本地课件制作项目骨架。它使用 Markdown/Quarto 作为唯一内容源，生成自包含的 Reveal.js HTML 供课堂使用，再由 Playwright/Chromium 把同一份当前 HTML 打印成备用 PDF。
 
-默认分工如下：
+0.3 版把实际课件生产中积累的经验提升成了通用流程：按课次并行写作、结构化作者证据、五通道审核、固定三轮复审、终审后闭环、无截图的确定性版式检查、可恢复检查点，以及“二十分钟或一次交付”级别的主代理监督。
 
-- 主代理：规划者与监督者，不深入制作具体课件；
-- `worker1`：内容作者与 Quarto 执行者，解决渲染问题并检查实际输出后提交审核；
-- `worker2`：平时不启动，只有收到有效审核申请才启动；它先独立审核，不合格就打回，合格后封存 approved source，最后只做机械性的正式构建与发布。
+## 一开始会明确告诉用户的全局规则
 
-两个 custom agent 默认使用：
+创建 `TASK.md` 之前，主代理必须说明：
 
-```toml
-model = "gpt-5.6-sol"
-model_reasoning_effort = "max"
-```
+1. 每一份 presentation 都必须经过**恰好三轮实质审核**：初审全稿、增量复审、终审全稿。终审后还有一次作者修订与 closure，但 closure 不是第四轮审核。
+2. **禁止生成或查看课件截图**，也禁止把 PDF 页面栅格化成 contact sheet 或交给视觉模型。版式检查只能使用 QMD、HTML DOM、computed styles、元素边界、浏览器错误与资源请求、PDF 对象结构和文本层。
+3. 默认模型为 `gpt-5.6-sol`，默认推理强度为 `medium`。学术报告、研究级课程或其它困难内容，应在用户确认任务前建议改为 `high` 或 `xhigh`。用户选定的强度会写入执行策略，并在创建每个角色时显式传入；角色 TOML 不会把它重新钉死为 `medium`。若主代理自身也需提高强度，开始生产前应在当前 Codex 会话中用 `/model` 切换。
+4. 课程的每个课次由一个独立的 lesson-author 处理；单次报告也可按逻辑章节拆分。多个 author 可以并行工作。
+5. 用户可以选择 first-delivery pilot：先交付第一份课件并暂停，吸收反馈后再启动其余课件。
 
-若当前 Codex 客户端或账户不接受 `max`，应在 `.codex/config.toml` 和两个 custom-agent TOML 中统一改成 `xhigh` 或 `high`，不能只改其中一个文件。
+这些规则不是某一门课的临时约定，而是状态机和 skills 共同执行的全局规则。
 
-## 1. 输出架构
-
-项目现在只保留一条默认渲染链：
+## 角色结构
 
 ```text
-canonical presentation.qmd
-          │
-          │ Quarto 只执行一次代码并渲染一次
-          ▼
-self-contained Reveal.js HTML ────────► 正式授课文件
-          │
-          │ Playwright / headless Chromium
-          │ 装入同一 HTML 的 ?print-pdf 打印视图
-          ▼
-PDF fallback ─────────────────────────► 备用课件
+planner / main agent
+        │
+        └── review-coordinator × 每份活跃 presentation
+                  ├── lesson-author × 每个课次或报告章节（可并行）
+                  ├── deck-integrator
+                  ├── language specialist
+                  ├── domain-accuracy specialist
+                  ├── layout specialist
+                  ├── pedagogy specialist
+                  └── audience specialist
+                           │
+                    release-coordinator
 ```
 
-这意味着：
+- **planner**：访谈、总体规划、TASK 确认、任务拆分、激活策略、用户里程碑、跨角色争议。
+- **lesson-author**：只负责一个课次/章节，并填写结构化教学模板。
+- **deck-integrator**：把各课次统一成一份 canonical QMD，修复审核 finding，生成和自查 HTML/PDF。
+- **specialist reviewers**：五个独立审核通道，只写自己的报告与结构化 findings。
+- **review-coordinator**：负责日常监督、context bundle、finding registry、五通道汇总与三轮状态推进。
+- **release-coordinator**：终审后只做 closure，建立只读 approved source，执行正式构建与发布。
 
-- 不再使用 Beamer、XeLaTeX、LuaLaTeX 或 TeX Live；
-- 不经过 Marp，也不维护第二种 Markdown 方言；
-- Python/Jupyter 代码只在生成 HTML 时执行一次；
-- PDF 是已生成 HTML 的浏览器打印视图，而不是另一套排版系统重新解释 `.qmd`；
-- 渲染报告会记录 HTML 的 SHA-256 作为 PDF 的输入哈希；审核和发布时会再次核对该关系。
+项目采用按职责命名的逻辑角色，不使用编号式双角色命名。
 
-模板默认使用：
+## 安装与启动
 
-```yaml
-format:
-  revealjs:
-    embed-resources: true
-    self-contained-math: true
-    width: 1600
-    height: 900
-    pdf-separate-fragments: false
-    pdf-max-pages-per-slide: 1
-```
+需要：
 
-因此逐步出现的 fragments 在备用 PDF 中默认合并为静态最终状态，而不是为每一步复制一页。演讲者备注、视频和交互不会自然变成完整的静态内容，所以不可缺少的定义、论证和结论必须出现在幻灯片正文中。
-
-少量屏幕/打印差异可以在同一源文件中使用本项目主题定义的：
-
-```markdown
-::: {.screen-only}
-只在课堂 HTML 中显示的非关键操作提示。
-:::
-
-::: {.print-only}
-只在 PDF 打印视图中显示的静态替代提示。
-:::
-```
-
-这两个 class 只能用于轻量适配，不得形成两套不同的讲稿。
-
-## 2. 首次问询与 TASK.md
-
-若没有活动任务，主代理应一次性询问：
-
-1. 课程或报告题目，唯一必填；
-2. 目标听众；
-3. 总体大纲；
-4. 演讲策略；
-5. 参考文献；
-6. 每份 presentation 发布后暂停，还是全部发布后才暂停。
-
-若是课程，还会询问课次和每次名义时长。时长只用于估计材料总量，presentation 单元仍按内容逻辑划分。
-
-主代理随后建立：
-
-```text
-tasks/<task-slug>/TASK.md
-```
-
-它必须把具体路径告诉用户并等待明确确认。确认绑定到文件哈希：
-
-```bash
-qpres task present <slug>
-# 用户明确确认当前版本
-qpres task confirm <slug>
-qpres task gate <slug>
-```
-
-`present` 保存展示版本和 SHA-256；`confirm` 只接受完全相同的版本。TASK.md 改动一个字符，旧确认就失效。确认正文另存为：
-
-```text
-tasks/<task-slug>/state/TASK.confirmed.md
-```
-
-worker 目录建立后总体计划被冻结。误改可运行：
-
-```bash
-qpres task restore-confirmed <slug>
-```
-
-实质改变总体计划时，应暂停旧任务并建立重新确认的新任务版本。
-
-## 3. 审核链与目录分离
-
-worker1 的审核申请冻结：
-
-- 当时的 Quarto 源文件；
-- 实际生成的 Reveal.js HTML；
-- 从该 HTML 打印出的 PDF；
-- 渲染报告；
-- worker1 自查记录；
-- 源文件、HTML、PDF、报告与 TASK.md 的相关哈希。
-
-worker2 审核冻结快照，不审核仍在变化的 draft。批准后，该快照被复制到 worker2 的 approved source。最终发布还会核对：
-
-```text
-PDF input HTML hash == approved/released HTML hash
-```
-
-目录结构如下：
-
-```text
-tasks/<slug>/
-├── TASK.md
-├── downloads/
-│   ├── originals/
-│   ├── text/
-│   ├── metadata/
-│   └── INDEX.md
-├── logs/planner.jsonl
-├── state/task.json
-├── workers/
-│   ├── worker1/
-│   │   ├── assignments/<id>/TASK-worker-1.md
-│   │   ├── drafts/<id>/source/
-│   │   ├── drafts/<id>/build/
-│   │   ├── requests/<id>/request-0001/
-│   │   └── logs/activity.jsonl
-│   └── worker2/
-│       ├── assignments/<id>/TASK-worker-2.md
-│       ├── reviews/<id>/
-│       ├── approved/<id>/source/
-│       ├── approved/<id>/build/
-│       └── logs/activity.jsonl
-└── deliverables/<id>/
-    ├── <id>.html
-    ├── <id>.pdf
-    ├── source/
-    ├── REVIEW.md
-    ├── render-report.json
-    └── release.json
-```
-
-worker2 不会作为空闲 agent 常驻。主代理只在 `qpres review request` 已产生有效请求后才启动它。
-
-## 4. 环境要求
-
-必须具备：
-
-- Python 3.11 或更新版本；
-- Codex CLI，并已登录；
+- Python 3.11 或更高版本；
 - Quarto CLI；
-- Playwright Python 包和一个可用的 Chromium-family 浏览器；
-- `pdftotext`。
+- Codex CLI；
+- `pdftotext`；
+- Playwright 匹配的 Chromium；
+- 可选的 Tesseract，用于扫描型参考文献的 OCR fallback。
 
-Tesseract 仅在扫描版或文本极少的 PDF 需要 OCR 时必需。
-
-首次运行 `scripts/bootstrap.py` 会：
-
-1. 建立 `.venv`；
-2. 安装项目和 Python 依赖；
-3. 默认尝试把与 Playwright 匹配的 Chromium 安装到项目自己的：
-
-   ```text
-   .playwright-browsers/
-   ```
-
-4. 运行 `qpres doctor`。
-
-若本机已有 Chromium、Chrome 或 Edge，浏览器后端也会尝试使用它们。可显式指定：
-
-```bash
-export QPRES_BROWSER_EXECUTABLE=/path/to/chromium
-```
-
-或指定 Playwright channel：
-
-```bash
-export QPRES_BROWSER_CHANNEL=chrome
-```
-
-Windows PowerShell：
-
-```powershell
-$env:QPRES_BROWSER_EXECUTABLE = "C:\Program Files\Google\Chrome\Application\chrome.exe"
-```
-
-浏览器诊断和安装命令：
-
-```bash
-qpres browser status
-qpres browser install
-```
-
-在受支持的 Linux 环境中，确需安装系统库时可以运行：
-
-```bash
-qpres browser install --with-deps
-```
-
-该命令可能调用系统包管理器并要求管理员权限，不应在未检查环境时随意执行。
-
-不再需要 LaTeX 环境。中文显示依赖浏览器可访问的本机字体或已合法放入 source tree 的字体资源；worker1 仍须检查 HTML 和 PDF 是否缺字、替换字体或发生换行灾难。
-
-Quarto source tree 不得包含符号链接。需要的素材必须真实复制进去，以免构建依赖审核范围之外的路径。
-
-## 5. 启动
-
-### Windows PowerShell
-
-```powershell
-Set-ExecutionPolicy -Scope Process Bypass
-.\start.ps1
-```
-
-也可以运行：
-
-```bat
-start.cmd
-```
-
-### Linux / macOS
+Linux/macOS：
 
 ```bash
 chmod +x start.sh
 ./start.sh
 ```
 
-默认启动器按用户选定的模式执行：
+Windows PowerShell：
 
-```text
-codex --strict-config --dangerously-bypass-approvals-and-sandbox --search ...
+```powershell
+Set-ExecutionPolicy -Scope Process Bypass
+.\start.ps1
 ```
 
-Codex 首次进入目录时若要求信任项目，必须先检查源码与外部隔离条件，再选择是否信任；未信任时项目级 `.codex/` 配置可能不会加载。
-
-更安全的替代启动器：
+安全模式：
 
 ```bash
 ./start-safe.sh
 ```
 
+或：
+
 ```powershell
 .\start-safe.ps1
 ```
 
-安全版使用 workspace-write sandbox 与按需批准。
+启动器建立 `.venv`、安装 Python 包、尝试安装项目专用 Chromium、运行诊断，然后启动 Codex。危险启动器按用户选定的模式绕过审批和沙箱；它只能放在外部隔离的 VM、容器或低权限账户中运行。仓库目录约定不是安全边界。
 
-## 6. 极重要的安全边界
-
-无审批/无沙箱模式意味着 Codex 和 subagents 技术上可以访问当前操作系统账户能访问的一切。目录约定、哈希、状态机与 `qpres audit` 只能审计常见越界，不能形成操作系统级隔离。
-
-默认危险启动器只应放在：
-
-- 一次性 VM 或容器；
-- 专用低权限账户；
-- 只挂载项目和必要参考资料的文件系统；
-- 不包含 SSH 私钥、浏览器登录态、云凭证和无关私人文件的环境。
-
-详见 `docs/SECURITY.md`。
-
-## 7. 渲染命令
-
-通常由 worker 执行：
+也可以手动执行：
 
 ```bash
-qpres render <slug> --presentation p01 --stage worker1 --format both
-```
-
-`--format both` 的实际动作是：
-
-1. Quarto 以 `revealjs` 渲染一次；
-2. 检查 HTML 是否是自包含、可离线使用的单文件；
-3. 由 Playwright 把这份自包含 HTML 装入 `about:blank?print-pdf`，不依赖 localhost 或 `file:` 导航；
-4. 启动 headless Chromium，并等待 Reveal.js、字体、图片、MathJax、Plotly 和 Mermaid 尽可能完成；
-5. 打印 PDF；
-6. 检查 PDF 结构、页数和基本页面方向；
-7. 记录浏览器实际读取的 HTML SHA-256，并与渲染产物哈希核对。
-
-`--format pdf` 仍必须先生成 HTML，因为 PDF 没有独立后端。该模式会保留这份中间 HTML，以便审计来源。`--format html` 只生成 HTML，不能用于提交完整审核申请。
-
-机械检查不会代替人工检查。worker1 和 worker2 都必须实际查看 HTML 和 PDF，尤其检查：
-
-- 页面溢出和截断；
-- 数学公式、CJK 字体和特殊符号；
-- 图形尺寸与分辨率；
-- fragments 合并后的静态可读性；
-- 交互图在打印视图中的表现；
-- speaker notes 中是否藏有不可缺少的内容。
-
-## 8. 三分钟监督
-
-worker 活跃期间，主代理至多每 180 秒运行：
-
-```bash
-qpres supervise <slug> --record
-```
-
-也可以启动报警器：
-
-```bash
-.venv/bin/python scripts/run-supervision-watch.py <slug>
-```
-
-Windows：
-
-```powershell
-.venv\Scripts\python.exe scripts\run-supervision-watch.py <slug>
-```
-
-报警器只记录和提示，不代替主代理判断。主代理仍要决定继续、steer、停止或重启。
-
-## 9. 参考文献处理
-
-所有 worker 共享：
-
-```text
-tasks/<slug>/downloads/
-```
-
-使用：
-
-```bash
-qpres reference ingest <slug> <文件或URL>
-```
-
-PDF 处理顺序为：
-
-1. 调用 `pdftotext -layout`；
-2. 若失败或文本稀疏，用 `pypdf` 再提取；
-3. 若仍稀疏且 OCR 模式为 `auto`，用 PyMuPDF 渲染页面，再调用 Tesseract；
-4. 保存 UTF-8 文本、原件、SHA-256、来源与抽取报告。
-
-文本抽取和 OCR 不能可靠恢复数学公式、图表或精确分页。涉及这些内容时必须返回原 PDF 核对。
-
-## 10. 常用命令
-
-```text
-qpres doctor
-qpres browser status
-qpres browser install
-
-qpres task init
-qpres task present
-qpres task confirm
-qpres task gate
-qpres task status
-qpres task continue
-qpres task restore-confirmed
-
-qpres workers init
-qpres worker assignment-check
-qpres worker heartbeat
-qpres log add
-
-qpres reference ingest
-qpres render
-
-qpres review request
-qpres review decide
-qpres review revoke
-qpres review finalize
-qpres review status
-
-qpres supervise
-qpres audit
-```
-
-运行 `qpres <command> --help` 查看完整参数。
-
-## 11. 本地检查
-
-仅初始化环境：
-
-```bash
-python scripts/bootstrap.py
-```
-
-跳过 Chromium 下载：
-
-```bash
-python scripts/bootstrap.py --skip-browser-install
-```
-
-诊断：
-
-```bash
+python3 scripts/bootstrap.py
 .venv/bin/qpres doctor --strict
+.venv/bin/qpres browser status
 ```
 
-测试：
+## 从访谈到 TASK 确认
+
+用户除题目之外都可以留空。主代理会询问：题目、听众、大纲、策略、参考文献、停止模式、first-delivery pilot、推理强度；课程还会询问课次与每次分钟数。分钟数只估计内容总量，不能机械地决定内容分段。
+
+初始化示例：
 
 ```bash
-.venv/bin/python -m pytest
-.venv/bin/ruff check src tests scripts
+qpres task init \
+  --title "课程题目" \
+  --kind course \
+  --sessions 16 \
+  --minutes 90 \
+  --stop-mode all \
+  --pilot-mode pause \
+  --reasoning-effort medium \
+  --max-parallel-lesson-authors 4 \
+  --max-active-presentations 1
 ```
 
-## 12. 已知限制
+主代理完成：
 
-1. Codex subagent 的 spawn、steer、stop、restart 仍由 Codex 会话执行；本项目不是独立的 Codex App Server 调度器。
-2. 若 Codex 主进程本身崩溃，仓库内的三分钟报警器不能替它继续管理 agent。
-3. 危险模式下的 worker 目录是可审计约定，不是安全沙箱。
-4. Chromium PDF 能较好保留 HTML 视觉结构，但不会保留动画、视频、任意交互或演讲者视图。
-5. `pdf-max-pages-per-slide: 1` 会避免一张幻灯片跨页，但内容过多时可能被截断；因此必须人工检查。
-6. 后端已避免 localhost 与 `file:` 导航，但某些企业策略仍可能禁止 headless Chromium、浏览器 PDF 打印或本地字体访问；`qpres doctor` 会报告浏览器能否实际启动。
-7. worker 初始化后 TASK.md 被冻结；尚未实现只使受影响单元失效的正式中途修订协议。
+```text
+tasks/<slug>/TASK.md
+tasks/<slug>/EXECUTION-POLICY.yaml
+tasks/<slug>/REVIEW-PROFILE.yaml
+tasks/<slug>/PRESENTATION-PLAN.yaml
+```
 
-## 13. 配置位置
+然后：
 
-- 主代理规则：`AGENTS.md`
-- 工作流说明：`docs/WORKFLOW.md`
-- Codex 多代理配置：`.codex/config.toml`
-- worker1：`.codex/agents/worker1.toml`
-- worker2：`.codex/agents/worker2.toml`
-- TASK 模板：`templates/TASK.template.md`
-- worker 模板：`templates/TASK-worker-*.template.md`
-- Quarto 模板：`templates/presentation.qmd`
-- Reveal.js 主题与打印 class：`templates/theme.scss`
-- CLI 源码：`src/qpres/`
-- Chromium 后端：`src/qpres/browser_pdf.py`
-- 验证记录：`docs/VALIDATION.md`
+```bash
+qpres task present <slug>
+```
+
+它把具体路径告知用户并等待明确确认。用户要求修改时，主代理重新编辑并再次 `present`。只有确认当前展示的版本后才能：
+
+```bash
+qpres task confirm <slug>
+qpres task gate <slug>
+```
+
+### 唯一的哈希规则
+
+**项目只允许为顶层 `TASK.md` 生成、保存和检查确认哈希。**
+
+其它任何文件——源文件、参考资料、审核请求、context bundle、finding、构建产物、approved source、release record、压缩包——都不得生成或检查哈希。审核边界由编号状态、复制到独立目录和只读权限表达。
+
+## Presentation plan 与并行 author
+
+`PRESENTATION-PLAN.yaml` 采用这样的结构：
+
+```yaml
+schema_version: 1
+presentations:
+  - id: p01
+    title: 第一份课件
+    lessons:
+      - id: l01
+        title: 第一课
+      - id: l02
+        title: 第二课
+```
+
+确认后执行：
+
+```bash
+qpres workflow init <slug>
+```
+
+每个 lesson-author 都得到自己的目录和：
+
+```text
+TASK-author.md
+PEDAGOGY-MAP.md
+EXAMPLE-MAP.md
+TERMINOLOGY.md
+SEMANTIC-OBJECTS.yaml
+ASSET-INVENTORY.yaml
+CHECKPOINT.json
+source/lesson.qmd
+```
+
+这些不是形式化附件：
+
+- pedagogy map 记录概念链、认知入口、听众收获、误解与恢复办法；
+- example map 区分首次示范、辨析、反例、边界、迁移、应用和综合；
+- semantic objects 统一公式、文字、图形中的对象、维数、坐标、单位与假设；
+- asset inventory 记录教学目的、来源、许可与可复现生成方式；
+- checkpoint 允许重启后从耐久进度继续。
+
+完成一个课次：
+
+```bash
+qpres workflow lesson-complete <slug> \
+  --presentation p01 \
+  --lesson l01 \
+  --summary "完成内容摘要"
+```
+
+所有课次完成后，presentation 进入 `integration_ready`。
+
+## Canonical deck 与渲染
+
+integrator 使用模块化源目录：
+
+```text
+integration/
+├── TASK-integrator.md
+├── source/
+│   ├── presentation.qmd
+│   ├── theme.scss
+│   └── sections/
+├── DECK-MANIFEST.yaml
+├── SELF-CHECK.md
+├── FEEDBACK-RESPONSE.md
+├── CHANGED-SECTIONS.md
+├── RELEASE-RETROSPECTIVE.md
+├── CHECKPOINT.json
+└── build/
+```
+
+`DECK-MANIFEST.yaml` 把 stable slide ID 与课次、概念链、例题、语义对象、资产和来源关联起来，并用于发现各张地图与 QMD 的漂移。
+
+渲染：
+
+```bash
+qpres render <slug> --presentation p01 --stage integration --format both
+```
+
+实际链路只有：
+
+```text
+canonical QMD
+   └── Quarto（执行一次）→ self-contained Reveal.js HTML
+                                  └── Playwright/Chromium → PDF
+```
+
+不使用 Beamer、LaTeX、Marp，也不维护第二份课件源。浏览器打印时读取当前 HTML，并通过文件大小和修改时间检查打印期间没有发生写入；项目不会为 provenance 生成哈希。
+
+随后执行无截图检查：
+
+```bash
+qpres inspect \
+  --html tasks/<slug>/work/presentations/p01/integration/build/p01.html \
+  --pdf tasks/<slug>/work/presentations/p01/integration/build/p01.pdf \
+  --output tasks/<slug>/work/presentations/p01/integration/build/inspection-report-integration.json
+```
+
+审核申请要求实际 render report、inspection report、SELF-CHECK 和结构化作者证据均已完成。
+
+## 固定三轮审核
+
+### 1. Initial
+
+五个通道都读取完整 deck；允许提出新 finding。
+
+### 2. Incremental
+
+每个原通道只能检查：
+
+- 自己在初审中提出的所有 finding；
+- 作者回应；
+- `CHANGED-SECTIONS.md` 声明的修改；
+- 直接依赖。
+
+不能新增 finding ID，也不能遗漏本通道的任何初审 finding。
+
+### 3. Final
+
+五个通道重新阅读完整候选稿；允许提出新 finding，因为整合和修复可能产生新问题。
+
+每个 finding 都包含 stable ID、severity、位置、问题、听众影响、验收标准和验证方法。review coordinator 维护 `finding-registry.yaml`，但不能削弱 specialist 的验收标准。
+
+命令骨架：
+
+```bash
+qpres review request <slug> --presentation p01 --round initial
+qpres review bundle <slug> --presentation p01 --request 1 --channel language
+qpres review report ...
+qpres review aggregate ...
+
+qpres review request <slug> --presentation p01 --round incremental
+# 五通道报告与 aggregate
+
+qpres review request <slug> --presentation p01 --round final
+# 五通道报告与 aggregate
+```
+
+## Terminal revision 与发布
+
+终审 aggregate 后，integrator 做一次 terminal revision，并在 `FEEDBACK-RESPONSE.md` 中逐项回应三轮结束后仍未关闭的全部 findings；这可能包括增量复审后仍坚持的初审 finding。随后：
+
+```bash
+qpres review request <slug> --presentation p01 --round terminal
+```
+
+release coordinator 只验证这些仍未关闭 finding 的既有验收标准，不能提出新问题或启动第四轮审核：
+
+```bash
+qpres review close <slug> \
+  --presentation p01 \
+  --request 4 \
+  --report TERMINAL-CLOSURE.md
+```
+
+它创建只读 approved source。正式构建与检查：
+
+```bash
+qpres render <slug> --presentation p01 --stage release --format both
+qpres inspect \
+  --html .../release/approved/build/p01.html \
+  --pdf .../release/approved/build/p01.pdf \
+  --output .../release/approved/build/inspection-report-release.json
+qpres review finalize <slug> --presentation p01
+```
+
+如果正式构建暴露出需要语义改动的问题，必须：
+
+```bash
+qpres review reopen <slug> --presentation p01 --reason "..."
+```
+
+然后回到 terminal revision；不能在 approved source 中偷偷共同写作。
+
+## 监督与暂停
+
+review coordinator 在 lesson authors 启动前先启动，并负责活跃 presentation 内的日常监督、steering 和 checkpoint-based restart。它可以随时生成一份按角色、课次和审核通道拆分的耐久进度报告：
+
+```bash
+qpres supervise <slug> --coordinator --presentation p01 --record
+```
+
+主代理不再每三分钟介入，而是：
+
+```bash
+qpres supervise <slug> --wait --record --interval 1200
+```
+
+这个命令在以下条件中先发生者返回：
+
+- 二十分钟过去；
+- 一份 presentation 完成交付。
+
+它只检查 active presentation，不会把尚未启动的后续课件误报为停滞。
+
+暂停规则：
+
+- `pilot_mode: pause`：第一份交付后暂停，等待用户反馈；
+- `pilot_mode: continue`：不设第一份反馈门；
+- `stop_mode: each`：每份交付后暂停；
+- `stop_mode: all`：除 pilot gate 外持续执行到全部交付。
+
+继续：
+
+```bash
+qpres task continue <slug>
+```
+
+## 共享参考文献
+
+```bash
+qpres reference ingest <slug> <本地文件或合法URL>
+```
+
+目录：
+
+```text
+downloads/
+├── originals/
+├── text/
+├── metadata/
+└── INDEX.md
+```
+
+PDF 先走 `pdftotext -layout`，必要时用 `pypdf`，仍然稀疏时才 OCR。OCR 对扫描型**参考文献**的临时页面渲染只用于提取文本，不等于允许课件截图审核。抽取文本只是检索层；公式、图、页码和准确引文必须回原件核对。
+
+## 项目级 skills
+
+```text
+.agents/skills/
+├── quarto-presentation-workflow/
+├── presentation-authoring/
+├── presentation-specialist-review/
+├── presentation-review-coordination/
+└── presentation-artifact-inspection/
+```
+
+五个 reviewer channel 的稳定规则位于：
+
+```text
+presentation-specialist-review/references/
+├── language.md
+├── domain_accuracy.md
+├── layout.md
+├── pedagogy.md
+└── audience.md
+```
+
+任务 assignment 只写该课件特有的内容，避免重复复制长篇稳定规则。
+
+结构化模板还包括 full/incremental/terminal 三种审核上下文。`schemas/` 中提供 finding、review request 与 deck manifest 的 JSON Schema 文档，便于其它工具理解记录格式；实际状态约束仍由 `qpres` 的运行时验证器执行。
+
+## 其它工具
+
+```bash
+qpres workflow checkpoint ...     # 为 author、integrator、reviewer/coordinator 或 release 保存可恢复进度
+qpres workflow heartbeat ...      # 记录角色进展
+qpres token record ...             # 有精确数据时记录 token
+qpres token report <slug>          # 按课件/角色/通道/轮次汇总
+qpres review status <slug>
+qpres audit <slug>
+```
+
+取不到精确 token 数据时记录为 unavailable，不猜测。
+
+## 兼容性
+
+0.3 使用新的角色与状态 schema。正在运行的旧双角色任务不应在审核中途自动迁移；应使用旧版本完成，或在 0.3 中创建一个新任务。这样避免把已发生的审核历史错误解释成新的三轮状态。
+
+## 验证
+
+开发测试共 **21 项**，覆盖：
+
+- 顶层 TASK 精确确认门；
+- 除 TASK 外无哈希字段/调用；
+- 确认前不能初始化生产；
+- 按课次建立并行 author 单元；
+- 所有课次完成后才进入 integration；
+- 固定 initial → incremental → final 顺序；
+- 增量复审不得新增或遗漏初审 finding；
+- terminal closure 不创建第四轮审核，并覆盖三轮后仍未关闭的全部 finding；
+- 无截图 inspection 记录；
+- Reveal.js → current HTML → Chromium PDF 渲染；
+- 所有逻辑角色的耐久 checkpoint、review coordinator 的分角色详细监督，以及 main agent 的 first-delivery/active-only 二十分钟监督逻辑；
+- reference、token、audit 和 release。
+
+详见 `docs/VALIDATION.md`。

@@ -12,6 +12,13 @@ build/
 .DS_Store
 Thumbs.db
 
-# Runtime task artifacts are intentionally local by default.
-tasks/*
+# Runtime task artifacts remain local by default.
+tasks/*/
 !tasks/.gitkeep
+
+# Rendered teaching artifacts are task outputs, not repository source.
+*.pdf
+*.png
+*.jpg
+*.jpeg
+*.webp

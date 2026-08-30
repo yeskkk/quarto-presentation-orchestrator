@@ -1,161 +1,201 @@
-# Workflow and state machine
+# Workflow specification
 
-This document expands the binding rules in `AGENTS.md`. `qpres` stores machine state in `tasks/<slug>/state/task.json`; Markdown remains the human-readable source of intent.
-
-## State sequence
+## Task phases
 
 ```text
-TASK_DRAFT
-  -> AWAITING_USER_CONFIRMATION       qpres task present
-  -> CONFIRMED                        qpres task confirm
-  -> WORKING                          qpres workers init
-  -> REVIEW_REQUESTED                 qpres review request
-  -> CHANGES_REQUESTED                qpres review decide --decision reject
-  -> REVIEW_REQUESTED                 revised worker1 request
-  -> CONTENT_APPROVED                 qpres review decide --decision approve
-  -> FINALIZED                        qpres review finalize
-  -> AWAITING_USER_CONTINUATION       stop mode = each and more units remain
-  -> WORKING / COMPLETE
+task_draft
+  → awaiting_user_confirmation       qpres task present
+  → confirmed                        qpres task confirm
+  → working                          qpres workflow init
+  → awaiting_first_delivery_feedback optional pilot gate
+  → awaiting_user_continuation       stop_mode=each
+  → complete                         all presentations finalized
 ```
 
-`TASK.md` is hash-gated. `task present` records the version offered to the user; `task confirm` accepts only that exact hash. Every command that starts execution checks the gate again, so later edits invalidate confirmation.
+Only the top-level `TASK.md` is bound to a cryptographic confirmation value. Every production command calls the gate. No other file uses a hash.
 
-Presented and confirmed texts are retained under `state/`. After worker initialization the overall plan is frozen. Use `qpres task restore-confirmed <slug>` after accidental drift. A materially different plan should become a new confirmed task until an explicit amendment protocol exists.
+## Presentation states
 
-## Directory ownership
+```text
+planned
+  → lesson_authoring
+  → integration_ready
+  → initial_review_requested
+  → initial_reviewing
+  → initial_revision
+  → incremental_review_requested
+  → incremental_reviewing
+  → pre_final_revision
+  → final_review_requested
+  → final_reviewing
+  → terminal_revision
+  → release_closure_requested
+  → release_approved
+  → finalized
+```
+
+The three substantive rounds are globally fixed and cannot be skipped, repeated, or extended. `initial_revision`, `pre_final_revision`, and `terminal_revision` are author-side stages even when a round has zero findings; this keeps the protocol predictable.
+
+## Directory structure
 
 ```text
 tasks/<slug>/
 ├── TASK.md
+├── EXECUTION-POLICY.yaml
+├── REVIEW-PROFILE.yaml
+├── PRESENTATION-PLAN.yaml
+├── standards/
 ├── downloads/
-│   ├── originals/
-│   ├── text/
-│   ├── metadata/
-│   └── INDEX.md
-├── logs/planner.jsonl
-├── state/task.json
-├── workers/
-│   ├── worker1/
-│   │   ├── assignments/<id>/TASK-worker-1.md
-│   │   ├── drafts/<id>/source/
-│   │   ├── drafts/<id>/build/
-│   │   ├── requests/<id>/
-│   │   ├── checkpoints/<id>/
-│   │   └── logs/activity.jsonl
-│   └── worker2/
-│       ├── assignments/<id>/TASK-worker-2.md
-│       ├── reviews/<id>/
-│       ├── approved/<id>/source/
-│       ├── approved/<id>/build/
-│       └── logs/activity.jsonl
+├── logs/
+├── token-usage/
+├── state/
+├── work/presentations/<id>/
+│   ├── authors/lessons/<lesson-id>/
+│   │   ├── TASK-author.md
+│   │   ├── PEDAGOGY-MAP.md
+│   │   ├── EXAMPLE-MAP.md
+│   │   ├── TERMINOLOGY.md
+│   │   ├── SEMANTIC-OBJECTS.yaml
+│   │   ├── ASSET-INVENTORY.yaml
+│   │   ├── CHECKPOINT.json
+│   │   └── source/lesson.qmd
+│   ├── integration/
+│   │   ├── TASK-integrator.md
+│   │   ├── source/
+│   │   ├── build/
+│   │   ├── DECK-MANIFEST.yaml
+│   │   ├── SELF-CHECK.md
+│   │   ├── FEEDBACK-RESPONSE.md
+│   │   ├── CHANGED-SECTIONS.md
+│   │   ├── RELEASE-RETROSPECTIVE.md
+│   │   └── CHECKPOINT.json
+│   ├── reviews/
+│   │   ├── coordinator/
+│   │   │   ├── TASK-review-coordinator.md
+│   │   │   ├── CHECKPOINT.json
+│   │   │   └── health-latest.json
+│   │   ├── specialists/<channel>/
+│   │   │   ├── TASK-specialist-reviewer.md
+│   │   │   └── CHECKPOINT.json
+│   │   ├── finding-registry.yaml
+│   │   ├── context-bundles/
+│   │   └── rounds/<round>/request-####/
+│   └── release/
+│       ├── TASK-release-coordinator.md
+│       ├── CHECKPOINT.json
+│       ├── approved/source/
+│       └── approved/build/
 └── deliverables/<id>/
 ```
 
-This separation is procedural and auditable, not an operating-system security boundary. The selected unsandboxed Codex mode gives agents the permissions of the hosting account. Use an isolated VM/container for a real boundary.
+## Authoring concurrency
 
-## Review request integrity
+The plan explicitly lists lesson units. `max_parallel_lesson_authors` caps concurrently spawned lesson authors; it does not alter the logical decomposition. A lesson author owns exactly one directory. The integrator begins only after all lessons required by a presentation have status `completed`.
 
-A worker1 request stores and cross-checks:
+Presentations themselves may also be pipelined up to `max_active_presentations`. `pilot_mode: pause` overrides this for the initial run and activates only the first presentation.
 
-- source directory and manifest hash;
-- render report and hash;
-- Reveal.js HTML and hash;
-- Chromium PDF and hash;
-- the HTML hash recorded as the PDF input hash;
-- request number, UTC timestamp, presentation ID, and confirmed TASK.md hash.
+## Structured author evidence
 
-The request record remains immutable; review decisions are separate records. Approval copies the exact reviewed source into worker2's approved tree and adds a state-bound approval-record hash. Finalization adds a state-bound release-record hash.
+Lesson completion validates the source and required structured files. The evidence has complementary purposes:
 
-worker2 cannot decide a request after source or artifact drift. Finalization requires an unchanged approved source, a successful approved-tree render report, valid HTML/PDF mechanical checks, and this provenance invariant:
+- pedagogy map: concept chains, audience entry, expected gain, misconception, recovery;
+- example map: example role and genuine change from demonstration;
+- terminology: preferred student-visible language and notation;
+- semantic objects: dimensions, symbols, coordinates, units, assumptions, validity range;
+- asset inventory: provenance, license, generator, semantic link;
+- checkpoint: durable status and next action.
 
-```text
-formats.chromium_pdf.input_html_sha256
-    == formats.revealjs.artifact_sha256
-    == released html_sha256
-```
+The integrator's deck manifest is the machine-readable center linking stable slide IDs to lessons, concept chains, semantic objects, examples, assets, and sources.
 
-## Three-minute supervision
+## Review requests without non-TASK hashes
 
-`qpres supervise <slug> --record` reports log age and workflow inconsistencies. Default guidance is:
+A request copies the current canonical source, actual HTML/PDF, render report, inspection report, self-check, and relevant author response into a numbered request directory. Source and rendered evidence are made read-only. The request record is updated only by the review state machine.
 
-- fresh log: continue;
-- more than 6 minutes without a relevant log: inspect and steer;
-- more than 9 minutes without a log, or repeated identical failures: consider stop/restart from checkpoint;
-- any boundary/hash violation: stop immediately, audit, and restart only after repair.
+The workflow intentionally does not calculate a fingerprint for these files. Read-only snapshots, isolated role directories, stable request numbers, and state transitions provide accidental-drift protection; they are not a defense against an unrestricted malicious process.
 
-These thresholds are heuristics. The binding requirement is that the planner checks at intervals no greater than 180 seconds while workers are active.
-
-## Rendering contract
-
-There is one canonical presentation source and one Quarto render:
+Each specialist receives a generated scope document from one of:
 
 ```text
-presentation.qmd
-  -> quarto render --to revealjs
-  -> self-contained HTML
-  -> Playwright loads the exact self-contained HTML bytes into
-     an about:blank?print-pdf document
-  -> Chromium PDF
+templates/FULL-REVIEW-CONTEXT.template.md
+templates/INCREMENTAL-REVIEW-CONTEXT.template.md
 ```
 
-The PDF is not rendered by Quarto as a second format. No Beamer, LaTeX, Marp, or second Markdown source belongs in the standard pipeline.
+The terminal request carries `CONTEXT.md`, generated from `TERMINAL-CLOSURE-CONTEXT.template.md`, so closure cannot be mistaken for another exploratory review. Structured record shapes are documented under `schemas/`; runtime validators remain the source of enforcement.
 
-`qpres render`:
+## Three rounds
 
-1. sets `QUARTO_PYTHON` and `JUPYTER_PYTHON` to the project virtual environment when available;
-2. copies the reviewed source into an isolated work directory;
-3. invokes Quarto exactly once with `--to revealjs`;
-4. checks that the HTML is a self-contained, offline-ready Reveal.js artifact;
-5. loads the exact single-file HTML with Playwright `page.set_content` on `about:blank?print-pdf`, avoiding localhost and `file:` navigation;
-6. waits for Reveal.js, fonts, images, MathJax, Plotly, and Mermaid as far as the backend can observe them;
-7. prints PDF with backgrounds and CSS page size;
-8. validates basic PDF structure and requires the browser-read input hash to equal the Reveal.js artifact hash.
+### Initial
 
-`--format pdf` still performs the HTML step and retains the HTML because it is the PDF's auditable input. `--format html` does not produce a complete reviewable pair.
+- scope: complete source and rendered evidence;
+- five channels required;
+- new findings allowed;
+- every finding receives a channel-prefixed stable ID.
 
-The source tree must contain no symlinks. Remote scripts, stylesheets, images, fonts, videos, or other rendering resources block release; ordinary external hyperlinks are allowed because they do not prevent the deck itself from rendering offline.
+### Incremental
 
-The standard Quarto template sets:
+- scope: initial findings, author response, changed-sections declaration, current rendered evidence, and direct dependencies;
+- every channel must account for all initial findings it opened;
+- new IDs are rejected;
+- statuses: `resolved`, `still-open`, `withdrawn`, `insisted`.
 
-```yaml
-pdf-separate-fragments: false
-pdf-max-pages-per-slide: 1
-```
+### Final
 
-This makes the PDF a compact static fallback. It also means overfull slides can be clipped rather than continued onto another page, so human inspection remains mandatory.
+- scope: complete candidate again;
+- five channels required;
+- new findings allowed, with IDs not previously registered.
 
-`screen-only` and `print-only` CSS classes may handle small static adaptations. They must not create divergent instructional content.
-
-## Browser contract
-
-Bootstrap installs the Playwright Python package and normally provisions its matching Chromium build under `.playwright-browsers/`. If that browser is unavailable, the backend can use a discoverable system Chromium, Chrome, or Edge. The printer uses Playwright `set_content` on an `about:blank?print-pdf` document because the release HTML has already passed the single-file resource check; this also avoids depending on loopback HTTP or local-file navigation.
-
-Overrides:
+Every round requires an aggregate. Completion order must equal the prefix of:
 
 ```text
-QPRES_BROWSER_EXECUTABLE=/absolute/path/to/browser
-QPRES_BROWSER_CHANNEL=chrome
-PLAYWRIGHT_BROWSERS_PATH=/custom/cache
+initial, incremental, final
 ```
 
-Commands:
+## Terminal closure
+
+After final aggregation, the integrator performs one terminal revision and submits a closure-only request. The release coordinator checks that every finding still unresolved after all three rounds appears in both the author response and the closure report. It records those findings as `closed_terminal`, copies the source to a read-only approved tree, and cannot introduce a new substantive finding.
+
+If a semantic problem is discovered during release build, `qpres review reopen` archives the approved tree and returns to terminal revision. The process does not call that a fourth review round.
+
+## Rendering and inspection
 
 ```text
-qpres browser status
-qpres browser install
-qpres browser install --with-deps
+QMD → Quarto Reveal.js HTML (once) → Playwright/Chromium PDF
 ```
 
-`--with-deps` is intended only for supported Linux hosts and may invoke a system package manager. It is not an ordinary worker action.
+The render report records paths, source inventory, commands, tool output, artifact sizes, the input HTML path, and whether PDF printing used the current render. It does not record a hash.
 
-## Reference extraction contract
+Inspection is separate and mandatory before review and release. It checks:
 
-`qpres reference ingest`:
+- self-contained HTML resources;
+- Reveal structure and unique IDs;
+- DOM overflow/clipping and computed text size;
+- JavaScript errors and attempted external requests;
+- student-visible production-language leakage;
+- PDF header, page count, dimensions, and text extraction.
 
-1. copies or downloads the source into `downloads/originals`;
-2. for PDF, invokes `pdftotext -layout` from Python;
-3. measures extraction density and falls back to `pypdf` if needed;
-4. when extraction remains sparse and OCR mode is `auto`, renders pages with PyMuPDF and calls Tesseract;
-5. writes UTF-8 text and provenance metadata into the shared task downloads tree.
+Every inspection report states `screenshots_used: false`.
 
-OCR is a last resort. Mathematical formulas, diagrams, pagination, and exact quotations require checking the retained original PDF.
+## Supervision ownership
+
+The review coordinator is started before lesson authors and owns detailed supervision within an active presentation. It reads per-role UTC logs, checkpoints, and durable file progress, then steers before restarting. It records the detailed snapshot with:
+
+```text
+qpres supervise <slug> --coordinator --presentation <id> --record
+```
+
+The main planner calls:
+
+```text
+qpres supervise <slug> --wait --record --interval 1200
+```
+
+The wait ends after twenty minutes or a delivery-count increase. Planner supervision only considers active presentations. Recommended high-level states include healthy progress, silent but durable progress, coordinator inspection, and checkpoint restart.
+
+## User pauses
+
+A delivery increments `delivery_count` and then applies:
+
+1. if all presentations are finalized: `complete`;
+2. else if first-delivery pilot has not been satisfied: `awaiting_first_delivery_feedback`;
+3. else if stop mode is `each`: `awaiting_user_continuation`;
+4. otherwise: `working`, followed by activation of available planned presentations.

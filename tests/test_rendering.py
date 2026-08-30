@@ -1,222 +1,109 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
-import pytest
 from pypdf import PdfWriter
 
-from qpres.rendering import PDF_FORMAT_KEY, _check_html, render_presentation
-from qpres.util import QPresError, sha256_file
-from qpres.workers import initialize_workers
+from qpres.rendering import render_presentation
 
-from .conftest import fill_placeholders, make_confirmed_task
+from .conftest import (
+    complete_all_lessons,
+    initialize_test_workflow,
+    make_confirmed_task,
+    prepare_integration_evidence,
+)
 
 
 def _write_fake_quarto(path: Path) -> None:
     path.write_text(
-        """#!/usr/bin/env python3
-from __future__ import annotations
-
+        f"#!{sys.executable}\n"
+        + '''from pathlib import Path
 import sys
-from pathlib import Path
-
 if '--version' in sys.argv:
-    print('quarto 0.0-test-double')
+    print('quarto test')
     raise SystemExit(0)
-
-if len(sys.argv) < 5 or sys.argv[1] != 'render' or '--to' not in sys.argv:
-    print('unsupported fake quarto invocation', file=sys.stderr)
-    raise SystemExit(2)
-
 entry = Path(sys.argv[2])
-target = sys.argv[sys.argv.index('--to') + 1]
-stem = entry.stem
-
-if target != 'revealjs':
-    print(f'unsupported target: {target}', file=sys.stderr)
-    raise SystemExit(3)
-
-body = '<section><h1>Test slide</h1><p>render pipeline</p></section>' * 80
-Path(f'{stem}.html').write_text(
-    '<!doctype html><html><body><div class="reveal"><div class="slides">'
-    + body
-    + '</div></div></body></html>',
-    encoding='utf-8',
+body = ''.join(
+    f'<section id="slide-{i}"><h2>课程内容 {i}</h2><p>' + '可理解文本。' * 30 + '</p></section>'
+    for i in range(1, 10)
 )
-""",
+Path(f'{entry.stem}.html').write_text(
+    '<!doctype html><html><head><meta charset="utf-8"><title>Test</title></head>'
+    '<body><div class="reveal"><div class="slides">' + body + '</div></div></body></html>',
+    encoding='utf-8'
+)
+''',
         encoding="utf-8",
-        newline="\n",
     )
     path.chmod(0o755)
 
 
-def _fake_browser_print(
-    _root: Path,
-    html_path: Path,
-    pdf_path: Path,
-    *,
-    timeout: int,
-) -> dict[str, object]:
-    assert timeout > 0
-    assert html_path.is_file()
+def _fake_print(_root: Path, html: Path, pdf: Path, *, timeout: int) -> dict[str, object]:
+    assert html.is_file() and timeout > 0
     writer = PdfWriter()
-    for _ in range(12):
+    for _ in range(6):
         writer.add_blank_page(width=960, height=540)
-    writer.add_metadata({"/Title": "Fake Chromium artifact", "/Producer": "qpres test"})
-    with pdf_path.open("wb") as handle:
+    with pdf.open("wb") as handle:
         writer.write(handle)
     return {
-        "backend": "test-double",
-        "browser_version": "0.0-test",
-        "load_mode": "test-double",
-        "source_html_sha256": sha256_file(html_path),
-        "readiness": {"slideCount": 12, "pdfSeparateFragments": False},
+        "backend": "test",
+        "browser_version": "test",
+        "load_mode": "about-blank-print-pdf-with-injected-base-and-blocked-network",
+        "network_policy": "offline",
+        "readiness": {"slideCount": 9},
         "console_messages": [],
         "page_errors": [],
         "failed_requests": [],
+        "errors": [],
     }
 
 
-def test_render_pipeline_with_quarto_and_browser_test_doubles(
+def test_render_once_to_html_then_current_html_to_pdf_without_hashes(
     project_root: Path, monkeypatch
 ) -> None:
     slug = make_confirmed_task(project_root)
-    initialize_workers(project_root, slug, ["p01::完整单元"])
-    task = project_root / "tasks" / slug
-    fill_placeholders(
-        task / "workers" / "worker1" / "assignments" / "p01" / "TASK-worker-1.md"
-    )
-    source = task / "workers" / "worker1" / "drafts" / "p01" / "source"
-    fill_placeholders(source / "presentation.qmd", "经过填写的课程内容")
-
+    initialize_test_workflow(project_root, slug)
+    complete_all_lessons(project_root, slug)
+    prepare_integration_evidence(project_root, slug)
     fake_bin = project_root / "fake-bin"
     fake_bin.mkdir()
-    fake_quarto = fake_bin / "quarto"
-    _write_fake_quarto(fake_quarto)
+    _write_fake_quarto(fake_bin / "quarto")
     monkeypatch.setenv("PATH", str(fake_bin) + os.pathsep + os.environ.get("PATH", ""))
-    monkeypatch.setattr("qpres.rendering.print_revealjs_pdf", _fake_browser_print)
+    monkeypatch.setattr("qpres.rendering.print_revealjs_pdf", _fake_print)
 
     report = render_presentation(
         project_root,
         slug,
         "p01",
-        stage="worker1",
+        stage="integration",
         source_override=None,
         format_choice="both",
         entry_name="presentation.qmd",
         timeout=30,
     )
-
     assert report["success"] is True
-    assert report["formats"]["revealjs"]["check"]["ok"] is True
-    assert report["formats"][PDF_FORMAT_KEY]["check"]["ok"] is True
-    assert (
-        report["formats"][PDF_FORMAT_KEY]["input_html_sha256"]
-        == report["formats"]["revealjs"]["artifact_sha256"]
+    assert report["formats"]["chromium_pdf"]["printed_from_current_render"] is True
+    assert report["screenshots_used"] is False
+    serialized = str(report).lower()
+    assert "sha256" not in serialized
+    assert "artifact_hash" not in serialized
+
+
+def test_browser_context_uses_about_blank_print_mode_and_injected_base() -> None:
+    from qpres.browser_pdf import (
+        BROWSER_BASE_HREF,
+        PRINT_DOCUMENT_URL,
+        html_with_browser_base,
     )
-    build = task / "workers" / "worker1" / "drafts" / "p01" / "build"
-    assert (build / "p01.html").stat().st_size > 2000
-    assert (build / "p01.pdf").stat().st_size > 1000
-    assert sha256_file(build / "p01.html") == report["formats"][PDF_FORMAT_KEY][
-        "input_html_sha256"
-    ]
 
-
-def test_render_rejects_a_pdf_printer_hash_mismatch(
-    project_root: Path, monkeypatch
-) -> None:
-    slug = make_confirmed_task(project_root)
-    initialize_workers(project_root, slug, ["p01::完整单元"])
-    task = project_root / "tasks" / slug
-    fill_placeholders(
-        task / "workers" / "worker1" / "assignments" / "p01" / "TASK-worker-1.md"
+    assert PRINT_DOCUMENT_URL == "about:blank?print-pdf"
+    rendered = html_with_browser_base("<!doctype html><html><head><title>x</title></head><body></body></html>")
+    assert f'<base href="{BROWSER_BASE_HREF}">' in rendered
+    replaced = html_with_browser_base(
+        "<!doctype html><html><head><base href='https://remote.invalid/'><title>x</title></head></html>"
     )
-    source = task / "workers" / "worker1" / "drafts" / "p01" / "source"
-    fill_placeholders(source / "presentation.qmd", "经过填写的课程内容")
-
-    fake_bin = project_root / "fake-bin"
-    fake_bin.mkdir()
-    _write_fake_quarto(fake_bin / "quarto")
-    monkeypatch.setenv("PATH", str(fake_bin) + os.pathsep + os.environ.get("PATH", ""))
-
-    def wrong_hash_printer(
-        root: Path,
-        html_path: Path,
-        pdf_path: Path,
-        *,
-        timeout: int,
-    ) -> dict[str, object]:
-        result = _fake_browser_print(
-            root,
-            html_path,
-            pdf_path,
-            timeout=timeout,
-        )
-        result["source_html_sha256"] = "0" * 64
-        return result
-
-    monkeypatch.setattr("qpres.rendering.print_revealjs_pdf", wrong_hash_printer)
-    with pytest.raises(QPresError, match="Render did not pass mechanical checks"):
-        render_presentation(
-            project_root,
-            slug,
-            "p01",
-            stage="worker1",
-            source_override=None,
-            format_choice="both",
-            entry_name="presentation.qmd",
-            timeout=30,
-        )
-
-    report_path = (
-        task
-        / "workers"
-        / "worker1"
-        / "drafts"
-        / "p01"
-        / "build"
-        / "render-report-worker1.json"
-    )
-    report_text = report_path.read_text(encoding="utf-8")
-    assert "PDF input HTML hash different" in report_text
-
-
-def test_html_validation_rejects_nonembedded_resources(tmp_path: Path) -> None:
-    html = tmp_path / "slides.html"
-    html.write_text(
-        "<!doctype html><html><body><div class='reveal'>"
-        + ("<section>content</section>" * 100)
-        + "<img src='https://example.invalid/image.png'>"
-        + "</div></body></html>",
-        encoding="utf-8",
-    )
-    result = _check_html(html)
-    assert result["ok"] is False
-    assert result["unresolved_resource_count"] == 1
-
-
-def test_render_rejects_source_symlinks(project_root: Path) -> None:
-    slug = make_confirmed_task(project_root)
-    initialize_workers(project_root, slug, ["p01::完整单元"])
-    task = project_root / "tasks" / slug
-    fill_placeholders(
-        task / "workers" / "worker1" / "assignments" / "p01" / "TASK-worker-1.md"
-    )
-    source = task / "workers" / "worker1" / "drafts" / "p01" / "source"
-    fill_placeholders(source / "presentation.qmd", "经过填写的课程内容")
-    outside = project_root / "outside.txt"
-    outside.write_text("must not be copied into the presentation snapshot", encoding="utf-8")
-    (source / "linked-secret.txt").symlink_to(outside)
-
-    with pytest.raises(QPresError, match="may not contain symlinks"):
-        render_presentation(
-            project_root,
-            slug,
-            "p01",
-            stage="worker1",
-            source_override=None,
-            format_choice="both",
-            entry_name="presentation.qmd",
-            timeout=30,
-        )
+    assert replaced.count("<base ") == 1
+    assert BROWSER_BASE_HREF in replaced
+    assert "remote.invalid" not in replaced

@@ -21,7 +21,6 @@ from qpres.util import (
     QPresError,
     executable,
     relative_display,
-    sha256_file,
     task_path,
     utc_now,
     write_json_atomic,
@@ -48,19 +47,9 @@ def _unique_path(directory: Path, filename: str) -> Path:
         counter += 1
 
 
-def _download(
-    url: str,
-    destination: Path,
-    max_bytes: int = 300 * 1024 * 1024,
-) -> tuple[str, str | None]:
+def _download(url: str, destination: Path, max_bytes: int = 300 * 1024 * 1024) -> tuple[str, str | None]:
     headers = {"User-Agent": "quarto-presentation-orchestrator/0.1 reference-ingest"}
-    with requests.get(
-        url,
-        headers=headers,
-        stream=True,
-        timeout=(20, 120),
-        allow_redirects=True,
-    ) as response:
+    with requests.get(url, headers=headers, stream=True, timeout=(20, 120), allow_redirects=True) as response:
         response.raise_for_status()
         content_type = response.headers.get("content-type", "").split(";", 1)[0].strip() or None
         total = int(response.headers.get("content-length", "0") or 0)
@@ -118,12 +107,7 @@ def _extract_pdf_pypdf(pdf_path: Path) -> dict[str, Any]:
         for index, page in enumerate(reader.pages, start=1):
             pages.append(f"\n\n===== PAGE {index} =====\n\n{page.extract_text() or ''}")
         text = "".join(pages)
-        return {
-            "method": "pypdf",
-            "success": bool(text.strip()),
-            "characters": len(text),
-            "text": text,
-        }
+        return {"method": "pypdf", "success": bool(text.strip()), "characters": len(text), "text": text}
     except Exception as exc:
         return {"method": "pypdf", "success": False, "error": f"{type(exc).__name__}: {exc}"}
 
@@ -176,12 +160,7 @@ def _is_sparse(text: str, pages: int) -> bool:
     return nonspace < threshold
 
 
-def _extract_pdf(
-    pdf_path: Path,
-    text_path: Path,
-    ocr_mode: str,
-    max_pages: int | None,
-) -> dict[str, Any]:
+def _extract_pdf(pdf_path: Path, text_path: Path, ocr_mode: str, max_pages: int | None) -> dict[str, Any]:
     pages = _pdf_page_count(pdf_path)
     attempts: list[dict[str, Any]] = []
 
@@ -313,9 +292,7 @@ def ingest_reference(
         extraction = _extract_plain(destination, text_path)
     else:
         raise QPresError(
-            "Unsupported reference type "
-            f"{destination.suffix or content_type!r}. "
-            "Convert it to PDF, HTML, or text first."
+            f"Unsupported reference type {destination.suffix or content_type!r}. Convert it to PDF, HTML, or text first."
         )
 
     metadata = {
@@ -325,13 +302,10 @@ def ingest_reference(
         "resolved_url": resolved_url,
         "content_type": content_type,
         "original_path": relative_display(destination, root),
-        "original_sha256": sha256_file(destination),
         "text_path": relative_display(text_path, root),
-        "text_sha256": sha256_file(text_path),
         "extraction": extraction,
         "warning": (
-            "OCR/extraction text is a search aid. Check formulas, diagrams, and "
-            "quotations against the original."
+            "OCR/extraction text is a search aid. Check formulas, diagrams, and quotations against the original."
         ),
     }
     metadata_path = _unique_path(metadata_dir, destination.stem + ".json")
@@ -345,7 +319,6 @@ def ingest_reference(
             f"- Original: `{metadata['original_path']}`\n"
             f"- Extracted text: `{metadata['text_path']}`\n"
             f"- Method: `{extraction.get('selected_method', extraction.get('type'))}`\n"
-            f"- SHA-256: `{metadata['original_sha256']}`\n"
         )
     append_log(
         root,

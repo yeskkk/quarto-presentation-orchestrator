@@ -1,68 +1,34 @@
-# Design decisions and proposed future improvements
+# Design notes
 
-## Implemented now
+## Decisions incorporated in 0.3
 
-1. The authoritative Codex instruction file is `AGENTS.md`; singular `AGENT.md` is only a compatibility pointer.
-2. User approval is bound to the exact TASK.md hash, with retained presented/confirmed snapshots and a restore command for accidental drift.
-3. Worker directories are not created before confirmation.
-4. worker2 is spawned on demand rather than held idle.
-5. Review requests freeze source and rendered evidence; request metadata and artifact hashes are cross-checked and the request record remains immutable.
-6. Approved source is immutable; semantic post-approval changes revoke approval.
-7. The standard presentation pipeline has one canonical `.qmd`, one Quarto Reveal.js render, and one Chromium print of the exact resulting HTML. There is no default Beamer/LaTeX or Marp branch.
-8. The render report records the Reveal.js HTML SHA-256 as the Chromium PDF input hash. Review, finalization, and audit enforce that provenance relation.
-9. Bootstrap installs Playwright and normally provisions a project-local Chromium build, with system Chromium/Chrome/Edge and explicit executable/channel overrides as fallbacks. The PDF backend loads the already-validated single-file HTML bytes into `about:blank?print-pdf`, avoiding localhost and `file:` navigation policy failures.
-10. Final release requires independent worker2 approval, a successful HTML→PDF release build, repeated mechanical artifact validation, and state-bound approval/release hashes.
-11. Shared reference ingestion uses `pdftotext` first and OCR only when needed.
-12. UTC JSONL logs and three-minute supervision recommendations are machine-readable.
-13. Stop mode is part of state, not merely prose.
-14. Presentation source trees reject symlinks, and single-file HTML validation rejects non-embedded rendering resources.
+1. **Roles reflect actual work.** Parallel lesson authors, a deck integrator, five specialist channels, a review coordinator, and a release coordinator replace the old two-role abstraction.
+2. **Three rounds are global.** Initial full review, incremental verification, and final full review are hard state-machine rules rather than a task profile.
+3. **No screenshots is global.** HTML/PDF inspection is deterministic and text/DOM/object based. OCR rasterization is restricted to extracting text from scanned references.
+4. **Medium is the default effort.** Task creation reminds the user that difficult academic material should use higher reasoning effort.
+5. **Only TASK.md is hashed.** This is a deliberate user constraint. Other boundaries use read-only copies and explicit states.
+6. **Authoring is modular and parallel.** One lesson-author role per course meeting gives durable, smaller contexts. Integration remains a distinct responsibility.
+7. **A central manifest connects evidence.** Stable slide IDs link lesson units, concept chains, semantic objects, examples, assets, and references.
+8. **Incremental review is genuinely incremental.** It must account for every initial finding in the same channel and cannot introduce a new ID.
+9. **Final review remains full.** Fixing known findings does not guarantee that the integrated deck has no new language, domain, audience, pedagogy, or layout problem.
+10. **Closure is not review.** Terminal closure verifies the existing acceptance criteria of every finding still unresolved after the three rounds; semantic discoveries reopen author revision rather than creating a fourth round.
+11. **Detailed supervision moved downward.** The review coordinator handles routine steering. The planner returns after twenty minutes or a delivery, reducing context churn and interference.
+12. **HTML remains canonical.** Quarto executes once; Chromium prints the current self-contained Reveal.js HTML.
+13. **Review scope is materialized.** Full, incremental, and terminal context templates make each role’s permitted inspection surface explicit, while JSON schemas document the structured records.
 
-## Why Chromium printing replaced Beamer
+## Why no non-TASK fingerprints
 
-The HTML presentation is the classroom artifact and the PDF is only a fallback. Rendering a second time through Pandoc→LaTeX→Beamer caused unnecessary dependency and layout divergence:
+Without fingerprints, the tool cannot prove byte identity after an unrestricted process deliberately changes a read-only request. The project therefore makes a narrower claim: it prevents and exposes ordinary workflow drift through separated role trees, copied snapshots, permissions, request numbering, state order, structured reports, and release audit. External OS/container isolation is required against hostile mutation.
 
-```text
-same Markdown
-  ├─ Reveal.js DOM/CSS
-  └─ LaTeX/Beamer boxes and fonts
-```
+## Why screenshots are not used
 
-The replacement keeps the browser layout as the source of truth:
+Screenshots can be useful for human visual review, but they add expensive, noisy context and can make reviewers overfit to static samples. This project instead exposes measurable properties—bounds, overflow, computed styles, console behavior, resources, PDF page geometry, text layer—and leaves pedagogical/layout interpretation to independent reviewers. The rule is intentionally strict and disclosed before planning.
 
-```text
-Quarto Reveal.js HTML
-  ├─ classroom use
-  └─ Chromium print view → PDF
-```
+## Future improvements
 
-This removes TeX installation and font-package troubleshooting, executes code only once, and makes the PDF much closer to the reviewed classroom deck. Playwright loads the validated single-file HTML with `page.set_content` on `about:blank?print-pdf`, so printing does not require localhost or `file:` navigation. It does not preserve animation or arbitrary interaction, so the instructional rules require a complete static state and human inspection of both artifacts.
-
-## Good next iterations
-
-### A. App Server orchestration
-
-Replace prompt-driven spawn/restart operations with a small Codex App Server client. It could persist exact thread IDs, poll events every 180 seconds, send steer messages, restart from recorded checkpoints, and recover after TUI disconnection.
-
-### B. Browser/PDF visual regression checks
-
-Capture every Reveal.js slide in screen mode and every Chromium PDF page, then compare dimensions, clipping, missing-glyph boxes, and large visual discrepancies. These remain mechanical checks; worker2 still decides instructional quality.
-
-### C. Overflow and print-readiness probes
-
-Inject a small audit script into the print page to detect elements outside slide bounds, fragments that remain hidden, scrollable code blocks, excessively small text, and interactive widgets without a static state. This should produce warnings, not silently rewrite content.
-
-### D. Reference-aware claim ledger
-
-Have worker1 maintain an optional claim-to-source table and worker2 mark checked claims. This is valuable for research-level courses but may burden elementary presentations.
-
-### E. Content-specific Quarto extensions
-
-Add local, versioned components for theorem-proof blocks, progressive diagrams, exercises, speaker cues, and printable handouts while preserving a self-contained HTML release.
-
-### F. OS-level worker isolation
-
-Run worker1 and worker2 under separate containers or filesystem permissions, expose shared downloads read-only, and let worker2 read request snapshots without write access to worker1 drafts.
-
-### G. Confirmed-plan amendment protocol
-
-A future amendment command could identify affected future units, invalidate only their assignments and reviews, retain unaffected releases, and require confirmation of a formal plan diff. Until then, a new task is safer than mutating the old plan.
+- Persist exact Codex thread IDs and event streams through an App Server integration.
+- Add a machine validator that cross-checks every deck-manifest slide ID against QMD/HTML and all referenced semantic/example/asset IDs.
+- Add deterministic color-contrast and line-density diagnostics without image rasterization.
+- Add a task-revision protocol that invalidates only affected future presentations while preserving already released records.
+- Run logical roles under separate OS users or containers, mounting shared references read-only.
+- Generate concise role prompts automatically from the task profile and stable skill references, with measured context budgets.

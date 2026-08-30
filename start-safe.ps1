@@ -14,6 +14,6 @@ if (Get-Command py -ErrorAction SilentlyContinue) {
 $env:QPRES_ROOT = $Root
 $env:QUARTO_PYTHON = Join-Path $Root ".venv\Scripts\python.exe"
 $env:PATH = "$(Join-Path $Root '.venv\Scripts');$(Join-Path $Root '.tools\quarto\bin');$env:PATH"
-$InitialPrompt = "Read AGENTS.md and docs/WORKFLOW.md, run the prescribed startup checks, and continue any valid active task. If no task exists, immediately conduct the presentation questionnaire. Do not create or spawn workers before the exact TASK.md version has explicit user confirmation."
+$InitialPrompt = "Read AGENTS.md and docs/WORKFLOW.md, run the prescribed startup checks, and continue any valid active task. If no task exists, first disclose the fixed three-round review, no-screenshot rule, medium default reasoning with a harder-talk recommendation, parallel lesson authors, and first-delivery pilot option; then conduct the presentation questionnaire. Do not create production role directories or spawn agents before the exact TASK.md version has explicit user confirmation."
 & codex --strict-config --cd $Root --sandbox workspace-write --ask-for-approval on-request --search $InitialPrompt
 exit $LASTEXITCODE

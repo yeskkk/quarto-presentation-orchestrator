@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "qpres://schemas/review-round-manifest.schema.json",
+  "title": "QPres review request manifest",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "task_slug",
+    "presentation_id",
+    "request_number",
+    "round",
+    "request_kind",
+    "source_path",
+    "render_report_path",
+    "inspection_report_path",
+    "screenshots_used",
+    "status"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "task_slug": {
+      "type": "string",
+      "minLength": 1
+    },
+    "presentation_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "request_number": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "round": {
+      "enum": [
+        "initial",
+        "incremental",
+        "final",
+        "terminal"
+      ]
+    },
+    "request_kind": {
+      "enum": [
+        "substantive_review",
+        "closure_only"
+      ]
+    },
+    "source_path": {
+      "type": "string",
+      "minLength": 1
+    },
+    "render_report_path": {
+      "type": "string",
+      "minLength": 1
+    },
+    "inspection_report_path": {
+      "type": "string",
+      "minLength": 1
+    },
+    "screenshots_used": {
+      "const": false
+    },
+    "status": {
+      "type": "string",
+      "minLength": 1
+    },
+    "channels": {
+      "type": "object"
+    }
+  },
+  "additionalProperties": true
+}

@@ -16,24 +16,22 @@ from qpres.tasks import require_gate
 from qpres.util import (
     QPresError,
     copy_source_tree,
-    directory_manifest,
+    directory_inventory,
     ensure_within,
     executable,
-    require_self_contained_source_tree,
+    file_stat_record,
     relative_display,
+    require_self_contained_source_tree,
     run_command,
-    sha256_file,
-    task_path,
     text_placeholders,
     utc_now,
     virtualenv_python,
     write_json_atomic,
 )
-from qpres.workers import check_assignment
+from qpres.workflow import check_assignment, integration_paths, release_paths
 
 HTML_TARGET = "revealjs"
 PDF_TARGET = "chromium_pdf"
-# Stable report keys used by the review and release hash chain.
 HTML_FORMAT_KEY = HTML_TARGET
 PDF_FORMAT_KEY = PDF_TARGET
 RELEASE_FORMAT_KEYS = (HTML_FORMAT_KEY, PDF_FORMAT_KEY)
@@ -43,14 +41,11 @@ RENDER_PIPELINE = "quarto-revealjs-to-playwright-chromium-pdf"
 def source_and_build_paths(
     root: Path, slug: str, presentation_id: str, stage: str
 ) -> tuple[Path, Path]:
-    task = task_path(root, slug)
-    if stage == "worker1":
-        base = task / "workers" / "worker1" / "drafts" / presentation_id
-    elif stage == "worker2":
-        base = task / "workers" / "worker2" / "approved" / presentation_id
-    else:
-        raise QPresError("Render stage must be worker1 or worker2.")
-    return base / "source", base / "build"
+    if stage == "integration":
+        return integration_paths(root, slug, presentation_id)
+    if stage == "release":
+        return release_paths(root, slug, presentation_id)
+    raise QPresError("Render stage must be integration or release.")
 
 
 def _locate_output(work: Path, suffix: str, stem: str) -> Path | None:
@@ -71,10 +66,7 @@ def _check_html(path: Path) -> dict[str, Any]:
     if path.stat().st_size < 2000:
         errors.append("HTML is implausibly small.")
     if "reveal" not in text.lower():
-        errors.append("HTML does not appear to contain a revealjs presentation.")
-    if "file://" in text.lower():
-        errors.append("HTML contains a file:// reference and is not portable.")
-
+        errors.append("HTML does not appear to contain a Reveal.js presentation.")
     soup = BeautifulSoup(text, "html.parser")
     resource_attributes = {
         "script": ("src",),
@@ -86,42 +78,45 @@ def _check_html(path: Path) -> dict[str, Any]:
         "object": ("data",),
         "embed": ("src",),
     }
-    resource_references: list[str] = []
+    references: list[str] = []
     for tag_name, attributes in resource_attributes.items():
         for tag in soup.find_all(tag_name):
             for attribute in attributes:
                 value = tag.get(attribute)
                 if not value:
                     continue
-                values = [part.strip().split(" ", 1)[0] for part in str(value).split(",")]
-                resource_references.extend(item for item in values if item)
-
+                references.extend(
+                    part.strip().split(" ", 1)[0]
+                    for part in str(value).split(",")
+                    if part.strip()
+                )
     for link in soup.find_all("link"):
         rel = {str(item).lower() for item in (link.get("rel") or [])}
         if rel & {"stylesheet", "icon", "preload", "modulepreload", "manifest"}:
-            href = link.get("href")
-            if href:
-                resource_references.append(str(href).strip())
-
-    css_urls = re.findall(r"""url\(\s*['"]?([^)'"]+)""", text, flags=re.IGNORECASE)
-    resource_references.extend(item.strip() for item in css_urls if item.strip())
+            if link.get("href"):
+                references.append(str(link.get("href")).strip())
+    for style in soup.find_all("style"):
+        references.extend(
+            item.strip()
+            for item in re.findall(
+                r"url\(\s*['\"]?([^)\'\"]+)", style.get_text("", strip=False), flags=re.IGNORECASE
+            )
+            if item.strip()
+        )
 
     allowed_prefixes = ("data:", "javascript:", "about:", "blob:", "#")
-    unresolved_resources = sorted(
-        {
-            reference
-            for reference in resource_references
-            if not reference.lower().startswith(allowed_prefixes)
-        }
+    unresolved = sorted(
+        {item for item in references if not item.lower().startswith(allowed_prefixes)}
     )
-    if unresolved_resources:
-        sample = ", ".join(unresolved_resources[:5])
-        extra = " ..." if len(unresolved_resources) > 5 else ""
+    if any(item.lower().startswith("file://") for item in unresolved):
+        errors.append("HTML contains a file:// resource reference and is not portable.")
+    if unresolved:
+        sample = ", ".join(unresolved[:5])
+        extra = " ..." if len(unresolved) > 5 else ""
         errors.append(
             "HTML contains non-embedded resource references and is not a single-file offline "
             f"artifact: {sample}{extra}"
         )
-
     external_links = [
         str(tag.get("href"))
         for tag in soup.find_all("a")
@@ -129,16 +124,21 @@ def _check_html(path: Path) -> dict[str, Any]:
     ]
     if external_links:
         warnings.append(
-            f"HTML contains {len(external_links)} ordinary external hyperlinks; "
-            "the slides still render offline."
+            f"HTML contains {len(external_links)} ordinary external hyperlinks; the deck still renders offline."
         )
+    slide_ids = [str(tag.get("id")) for tag in soup.select(".reveal .slides section[id]")]
+    duplicates = sorted({item for item in slide_ids if slide_ids.count(item) > 1})
+    if duplicates:
+        errors.append(f"Duplicate slide IDs: {', '.join(duplicates[:8])}")
     return {
         "ok": not errors,
         "size": path.stat().st_size,
         "errors": errors,
         "warnings": warnings,
-        "unresolved_resource_count": len(unresolved_resources),
+        "unresolved_resource_count": len(unresolved),
         "external_hyperlink_count": len(external_links),
+        "slide_id_count": len(slide_ids),
+        "duplicate_slide_ids": duplicates,
     }
 
 
@@ -146,21 +146,23 @@ def _check_pdf(path: Path) -> dict[str, Any]:
     errors: list[str] = []
     warnings: list[str] = []
     page_sizes: list[dict[str, float]] = []
+    text_characters = 0
     try:
-        header = path.read_bytes()[:5]
-        if header != b"%PDF-":
+        if path.read_bytes()[:5] != b"%PDF-":
             errors.append("File does not begin with a PDF header.")
         reader = PdfReader(str(path))
         page_count = len(reader.pages)
         if page_count < 1:
             errors.append("PDF has no pages.")
+        for page in reader.pages:
+            try:
+                text_characters += len(page.extract_text() or "")
+            except Exception:
+                pass
         for page in reader.pages[:10]:
             box = page.mediabox
             page_sizes.append(
-                {
-                    "width": round(float(box.width), 3),
-                    "height": round(float(box.height), 3),
-                }
+                {"width": round(float(box.width), 3), "height": round(float(box.height), 3)}
             )
         if page_sizes and any(item["width"] <= item["height"] for item in page_sizes):
             warnings.append("At least one sampled PDF page is not landscape-oriented.")
@@ -171,10 +173,13 @@ def _check_pdf(path: Path) -> dict[str, Any]:
         errors.append(f"PDF parsing failed: {type(exc).__name__}: {exc}")
     if path.stat().st_size < 1000:
         errors.append("PDF is implausibly small.")
+    if text_characters == 0 and not errors:
+        warnings.append("PDF exposes no extractable text; check font embedding and accessibility.")
     return {
         "ok": not errors,
         "size": path.stat().st_size,
         "pages": page_count,
+        "text_characters": text_characters,
         "sampled_page_sizes": page_sizes,
         "metadata": metadata,
         "errors": errors,
@@ -184,6 +189,17 @@ def _check_pdf(path: Path) -> dict[str, Any]:
 
 def _failed_check(message: str) -> dict[str, Any]:
     return {"ok": False, "errors": [message], "warnings": []}
+
+
+def _source_status_allowed(stage: str, status: str) -> bool:
+    if stage == "integration":
+        return status in {
+            "integration_ready",
+            "initial_revision",
+            "pre_final_revision",
+            "terminal_revision",
+        }
+    return status == "release_approved"
 
 
 def render_presentation(
@@ -200,20 +216,15 @@ def render_presentation(
     require_gate(root, slug)
     state = load_state(root, slug)
     presentation = get_presentation(state, presentation_id)
-    if stage == "worker1" and presentation.get("status") == "content_approved":
-        raise QPresError("worker1 cannot render after content approval.")
-    if stage == "worker1" and presentation.get("status") == "finalized":
-        raise QPresError("Presentation is already finalized.")
-    if stage == "worker2" and presentation.get("status") != "content_approved":
-        raise QPresError("worker2 release rendering requires content_approved status.")
-
-    worker = "worker1" if stage == "worker1" else "worker2"
-    assignment = check_assignment(root, slug, worker, presentation_id)
-    if not assignment["ready"]:
+    if not _source_status_allowed(stage, str(presentation.get("status"))):
         raise QPresError(
-            f"{worker} assignment still contains placeholders: "
-            f"{', '.join(assignment['placeholders'][:8])}"
+            f"Presentation status {presentation.get('status')!r} cannot render stage {stage!r}."
         )
+
+    role = "deck-integrator" if stage == "integration" else "release-coordinator"
+    assignment = check_assignment(root, slug, role, presentation_id)
+    if not assignment["ready"]:
+        raise QPresError(f"{role} assignment contains placeholders: {assignment['placeholders'][:8]}")
 
     expected_source, build = source_and_build_paths(root, slug, presentation_id, stage)
     source = source_override.resolve() if source_override else expected_source.resolve()
@@ -225,24 +236,19 @@ def render_presentation(
         raise QPresError(f"Quarto entry file does not exist: {entry}")
     placeholders = text_placeholders(entry)
     if placeholders:
-        raise QPresError(
-            "Quarto source still contains placeholders: "
-            f"{', '.join(placeholders[:8])}"
-        )
+        raise QPresError(f"Quarto source still contains placeholders: {placeholders[:8]}")
     require_self_contained_source_tree(source)
-
-    if format_choice not in {"both", "html", "pdf"}:
-        raise QPresError("Format must be both, html, or pdf.")
-    wants_pdf = format_choice in {"both", "pdf"}
+    if format_choice not in {"html", "pdf", "both"}:
+        raise QPresError("Format must be html, pdf, or both.")
+    wants_pdf = format_choice in {"pdf", "both"}
 
     quarto = executable("quarto", root)
     if not quarto:
         raise QPresError("Quarto CLI was not found. Install Quarto and rerun `qpres doctor`.")
-
     build.mkdir(parents=True, exist_ok=True)
     logs_dir = build / "logs"
     logs_dir.mkdir(parents=True, exist_ok=True)
-    source_manifest = directory_manifest(source)
+    source_inventory = directory_inventory(source)
     env = os.environ.copy()
     venv_python = virtualenv_python(root)
     if venv_python:
@@ -256,7 +262,7 @@ def render_presentation(
             stale.unlink()
 
     report: dict[str, Any] = {
-        "schema_version": 2,
+        "schema_version": 3,
         "pipeline": RENDER_PIPELINE,
         "task_slug": slug,
         "presentation_id": presentation_id,
@@ -264,10 +270,11 @@ def render_presentation(
         "requested_format": format_choice,
         "started_utc": utc_now(),
         "source": relative_display(source, root),
-        "source_manifest_sha256": source_manifest["sha256"],
+        "source_inventory": source_inventory,
         "entry": entry_name,
         "quarto": quarto,
         "quarto_python": str(venv_python) if venv_python else None,
+        "screenshots_used": False,
         "formats": {},
     }
 
@@ -289,41 +296,31 @@ def render_presentation(
             if process.returncode
             else "Expected Reveal.js HTML artifact was not found."
         )
-    html_artifact_sha256 = sha256_file(final_html) if final_html.exists() else None
     report["formats"][HTML_TARGET] = {
         "command": quarto_command,
         "returncode": process.returncode,
         "stdout_log": relative_display(reveal_stdout, root),
         "stderr_log": relative_display(reveal_stderr, root),
         "artifact": relative_display(final_html, root) if final_html.exists() else None,
-        "artifact_sha256": html_artifact_sha256,
+        "artifact_size": final_html.stat().st_size if final_html.exists() else None,
+        "artifact_stat": file_stat_record(final_html, root) if final_html.exists() else None,
         "check": html_check,
     }
 
     if wants_pdf:
-        pdf_input_html_sha256: str | None = None
         print_log = logs_dir / "chromium-pdf.json"
         if not html_check.get("ok") or not final_html.is_file():
             print_report = {
                 "ok": False,
-                "browser": None,
-                "errors": [
-                    "PDF printing was skipped because Reveal.js HTML did not pass "
-                    "validation."
-                ],
+                "errors": ["PDF printing was skipped because Reveal.js HTML did not pass validation."],
                 "warnings": [],
             }
             write_json_atomic(print_log, print_report)
             pdf_check = _failed_check(print_report["errors"][0])
         else:
+            before = final_html.stat()
             try:
-                print_report = print_revealjs_pdf(
-                    root,
-                    final_html,
-                    final_pdf,
-                    timeout=timeout,
-                )
-                pdf_input_html_sha256 = print_report.get("source_html_sha256")
+                print_report = print_revealjs_pdf(root, final_html, final_pdf, timeout=timeout)
                 print_ok = True
             except QPresError as exc:
                 print_report = {
@@ -335,64 +332,43 @@ def render_presentation(
                 }
                 print_ok = False
             write_json_atomic(print_log, print_report)
-            if final_pdf.is_file():
-                structural_pdf_check = _check_pdf(final_pdf)
-            else:
-                structural_pdf_check = _failed_check("Chromium did not produce a PDF artifact.")
+            structural = _check_pdf(final_pdf) if final_pdf.is_file() else _failed_check(
+                "Chromium did not produce a PDF artifact."
+            )
+            after = final_html.stat()
+            provenance_errors: list[str] = []
+            if before.st_size != after.st_size or before.st_mtime_ns != after.st_mtime_ns:
+                provenance_errors.append("Reveal.js HTML changed while Chromium was printing the PDF.")
             page_errors = list(print_report.get("page_errors", []))
             failed_requests = list(print_report.get("failed_requests", []))
-            provenance_errors: list[str] = []
-            if print_ok and pdf_input_html_sha256 != html_artifact_sha256:
-                provenance_errors.append(
-                    "Chromium reported a PDF input HTML hash different from the rendered "
-                    "Reveal.js artifact hash."
-                )
-            if final_html.is_file() and sha256_file(final_html) != html_artifact_sha256:
-                provenance_errors.append(
-                    "Reveal.js HTML changed while Chromium was producing the PDF."
-                )
-            pdf_errors = [
+            errors = [
                 *print_report.get("errors", []),
                 *provenance_errors,
-                *(
-                    [f"The print page raised {len(page_errors)} JavaScript error(s)."]
-                    if page_errors
-                    else []
-                ),
-                *(
-                    [f"The print page had {len(failed_requests)} failed request(s)."]
-                    if failed_requests
-                    else []
-                ),
-                *structural_pdf_check.get("errors", []),
+                *([f"The print page raised {len(page_errors)} JavaScript error(s)."] if page_errors else []),
+                *([f"The print page had {len(failed_requests)} failed request(s)."] if failed_requests else []),
+                *structural.get("errors", []),
             ]
             console_errors = [
-                item
-                for item in print_report.get("console_messages", [])
-                if item.get("type") == "error"
+                item for item in print_report.get("console_messages", []) if item.get("type") == "error"
             ]
-            pdf_warnings = [
+            warnings = [
                 *(
-                    [
-                        f"The browser console emitted {len(console_errors)} error-level "
-                        "message(s); inspect the Chromium print log."
-                    ]
+                    [f"The browser console emitted {len(console_errors)} error-level message(s)."]
                     if console_errors
                     else []
                 ),
-                *structural_pdf_check.get("warnings", []),
+                *structural.get("warnings", []),
             ]
             pdf_check = {
-                **structural_pdf_check,
-                "ok": print_ok and bool(structural_pdf_check.get("ok")) and not pdf_errors,
-                "errors": pdf_errors,
-                "warnings": pdf_warnings,
+                **structural,
+                "ok": print_ok and bool(structural.get("ok")) and not errors,
+                "errors": errors,
+                "warnings": warnings,
                 "browser": {
                     "backend": print_report.get("backend"),
                     "version": print_report.get("browser_version"),
-                    "launch_options": print_report.get("launch_options"),
-                    "browsers_path": print_report.get("browsers_path"),
                     "load_mode": print_report.get("load_mode"),
+                    "network_policy": print_report.get("network_policy"),
                 },
                 "page": print_report.get("readiness"),
             }
@@ -406,30 +382,30 @@ def render_presentation(
             ],
             "returncode": 0 if pdf_check.get("ok") else 1,
             "print_log": relative_display(print_log, root),
-            "source_html": relative_display(final_html, root) if final_html.exists() else None,
-            "input_html_sha256": pdf_input_html_sha256,
+            "input_html": relative_display(final_html, root) if final_html.exists() else None,
+            "printed_from_current_render": bool(final_html.exists() and final_pdf.exists()),
             "artifact": relative_display(final_pdf, root) if final_pdf.exists() else None,
-            "artifact_sha256": sha256_file(final_pdf) if final_pdf.exists() else None,
+            "artifact_size": final_pdf.stat().st_size if final_pdf.exists() else None,
+            "artifact_stat": file_stat_record(final_pdf, root) if final_pdf.exists() else None,
             "check": pdf_check,
         }
 
-    required_targets = [HTML_TARGET, *([PDF_TARGET] if wants_pdf else [])]
+    required = [HTML_TARGET, *([PDF_TARGET] if wants_pdf else [])]
     report["finished_utc"] = utc_now()
     report["success"] = all(
-        report["formats"].get(target, {}).get("check", {}).get("ok")
-        for target in required_targets
+        report["formats"].get(target, {}).get("check", {}).get("ok") for target in required
     )
     report_path = build / f"render-report-{stage}.json"
     write_json_atomic(report_path, report)
+    actor = f"{role}:{presentation_id}"
     append_log(
         root,
         slug,
-        actor=worker,
+        actor=actor,
         kind="render" if report["success"] else "error",
         presentation_id=presentation_id,
         message=(
-            f"Rendered {format_choice} successfully for {stage} through the "
-            "Reveal.js/Chromium pipeline."
+            f"Rendered {format_choice} successfully for {stage} through the Reveal.js/Chromium pipeline."
             if report["success"]
             else f"Render failed for {stage}; see {relative_display(report_path, root)}."
         ),

@@ -8,19 +8,29 @@ from typing import Any
 
 from qpres.audit import audit_task
 from qpres.browser_pdf import browser_status, install_chromium
+from qpres.context_bundle import create_review_bundle
 from qpres.doctor import doctor_report
+from qpres.inspection import inspect_artifacts
 from qpres.logs import append_log
 from qpres.references import ingest_reference
 from qpres.rendering import render_presentation
 from qpres.review import (
-    decide_review,
+    aggregate_round,
+    close_terminal_revision,
     finalize_review,
+    reopen_release,
     request_review,
     review_status,
-    revoke_approval,
+    submit_channel_report,
 )
-from qpres.state import load_state
-from qpres.supervision import supervise_once, watch_supervision
+from qpres.state import REVIEW_CHANNELS
+from qpres.supervision import (
+    PLANNER_INTERVAL_SECONDS,
+    coordinator_supervise_once,
+    supervise_once,
+    wait_for_supervision_event,
+    watch_supervision,
+)
 from qpres.tasks import (
     confirm_task,
     continue_task,
@@ -31,8 +41,15 @@ from qpres.tasks import (
     restore_confirmed_task,
     task_status,
 )
-from qpres.util import QPresError, find_repo_root, task_path, utc_now, write_json_atomic
-from qpres.workers import check_assignment, initialize_workers
+from qpres.tokens import import_usage, record_usage, usage_report
+from qpres.util import QPresError, find_repo_root, task_path
+from qpres.workflow import (
+    activate_available_presentations,
+    check_assignment,
+    complete_lesson,
+    initialize_workflow,
+    save_checkpoint,
+)
 
 
 def _json(data: Any) -> None:
@@ -48,41 +65,42 @@ def _human_doctor(report: dict[str, Any]) -> None:
         mark = "OK" if item["found"] else "MISSING"
         version = f" — {item['version']}" if item.get("version") else ""
         print(f"  [{mark:7}] {name}: {item.get('path') or '-'}{version}")
+    codex_config = report["codex_config"]
+    print("\nCodex project configuration:")
+    print(
+        f"  [{'OK' if codex_config['ok'] else 'INVALID':7}] "
+        f"roles={len(codex_config.get('roles', {}))} "
+        f"threads={codex_config.get('max_concurrent_threads_per_session') or '-'} "
+        f"default_effort={codex_config.get('default_reasoning_effort') or '-'}"
+    )
+    for error in codex_config.get("errors", []):
+        print(f"  error: {error}")
+    browser = report["browser"]
+    print("\nChromium PDF backend:")
+    print(f"  [{'OK' if browser['launch_ok'] else 'MISSING':7}] executable: {browser.get('executable') or '-'}")
+    if browser.get("error"):
+        print(f"  error: {browser['error']}")
     print("\nPython packages:")
     for name, version in report["packages"].items():
         print(f"  [{'OK' if version else 'MISSING':7}] {name}: {version or '-'}")
-    browser = report["browser"]
-    print("\nChromium PDF backend:")
-    browser_mark = "OK" if browser["launch_ok"] else "MISSING"
-    print(
-        f"  [{browser_mark:7}] executable: "
-        f"{browser.get('executable') or '-'}"
-    )
-    print(f"  browsers path: {browser.get('browsers_path') or '-'}")
-    if browser.get("browser_version"):
-        print(f"  browser version: {browser['browser_version']}")
-    if browser.get("error"):
-        print(f"  error: {browser['error']}")
     if report["warnings"]:
         print("\nWarnings:")
         for warning in report["warnings"]:
             print(f"  - {warning}")
     print("\nResult:", "READY" if report["ok"] else "BLOCKED")
-    if report["blockers"]:
-        print("Blockers:", ", ".join(report["blockers"]))
 
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="qpres",
-        description="Stateful Codex + Quarto presentation workflow.",
+        description="Role-based Codex + Quarto presentation workflow.",
     )
     parser.add_argument("--root", type=Path, help="Override repository root.")
     commands = parser.add_subparsers(dest="command", required=True)
 
     doctor = commands.add_parser("doctor", help="Check external tools and Python environment.")
     doctor.add_argument("--json", action="store_true")
-    doctor.add_argument("--strict", action="store_true", help="Exit nonzero when blockers exist.")
+    doctor.add_argument("--strict", action="store_true")
 
     browser = commands.add_parser("browser", help="Manage the Chromium PDF backend.")
     browser_sub = browser.add_subparsers(dest="browser_command", required=True)
@@ -92,15 +110,35 @@ def _build_parser() -> argparse.ArgumentParser:
     browser_install.add_argument("--with-deps", action="store_true")
     browser_install.add_argument("--timeout", type=int, default=1800)
 
-    task = commands.add_parser("task", help="Create and manage confirmed task plans.")
+    task = commands.add_parser("task", help="Create and manage the user-confirmed top-level plan.")
     task_sub = task.add_subparsers(dest="task_command", required=True)
     task_init = task_sub.add_parser("init")
     task_init.add_argument("--title", required=True)
     task_init.add_argument("--slug")
     task_init.add_argument("--kind", choices=["course", "report"], required=True)
     task_init.add_argument("--stop-mode", choices=["each", "all"], required=True)
+    task_init.add_argument(
+        "--pilot-mode",
+        choices=["pause", "continue"],
+        default="pause",
+        help="Pause after the first delivered deck for user feedback, or continue immediately.",
+    )
     task_init.add_argument("--sessions", type=int)
     task_init.add_argument("--minutes", type=int)
+    task_init.add_argument(
+        "--reasoning-effort",
+        choices=["minimal", "low", "medium", "high", "xhigh"],
+        default="medium",
+    )
+    task_init.add_argument(
+        "--max-parallel-lesson-authors",
+        "--max-parallel-authors",
+        dest="max_parallel_lesson_authors",
+        type=int,
+        default=4,
+        help="Maximum concurrently active lesson-author roles.",
+    )
+    task_init.add_argument("--max-active-presentations", type=int, default=1)
     task_list = task_sub.add_parser("list")
     task_list.add_argument("--json", action="store_true")
     for name in ("present", "confirm", "gate", "status", "continue", "restore-confirmed"):
@@ -109,27 +147,59 @@ def _build_parser() -> argparse.ArgumentParser:
         if name == "status":
             sub.add_argument("--json", action="store_true")
 
-    workers = commands.add_parser("workers", help="Initialize isolated worker trees.")
-    workers_sub = workers.add_subparsers(dest="workers_command", required=True)
-    workers_init = workers_sub.add_parser("init")
-    workers_init.add_argument("slug")
-    workers_init.add_argument(
-        "--presentation",
-        action="append",
+    workflow = commands.add_parser("workflow", help="Initialize and manage role-based production units.")
+    workflow_sub = workflow.add_subparsers(dest="workflow_command", required=True)
+    workflow_init = workflow_sub.add_parser("init")
+    workflow_init.add_argument("slug")
+    workflow_init.add_argument("--plan", type=Path)
+    workflow_activate = workflow_sub.add_parser("activate")
+    workflow_activate.add_argument("slug")
+    assignment = workflow_sub.add_parser("assignment-check")
+    assignment.add_argument("slug")
+    assignment.add_argument(
+        "--role",
+        choices=[
+            "lesson-author",
+            "deck-integrator",
+            "specialist-reviewer",
+            "review-coordinator",
+            "release-coordinator",
+        ],
         required=True,
-        help='Repeat as --presentation "p01::Working title".',
     )
-
-    worker = commands.add_parser("worker", help="Worker assignment checks and heartbeats.")
-    worker_sub = worker.add_subparsers(dest="worker_command", required=True)
-    worker_check = worker_sub.add_parser("assignment-check")
-    worker_check.add_argument("slug")
-    worker_check.add_argument("--worker", choices=["worker1", "worker2"], required=True)
-    worker_check.add_argument("--presentation", required=True)
-    heartbeat = worker_sub.add_parser("heartbeat")
+    assignment.add_argument("--presentation", required=True)
+    assignment.add_argument("--lesson")
+    assignment.add_argument("--channel", choices=list(REVIEW_CHANNELS))
+    lesson_complete = workflow_sub.add_parser("lesson-complete")
+    lesson_complete.add_argument("slug")
+    lesson_complete.add_argument("--presentation", required=True)
+    lesson_complete.add_argument("--lesson", required=True)
+    lesson_complete.add_argument("--summary", required=True)
+    checkpoint = workflow_sub.add_parser("checkpoint")
+    checkpoint.add_argument("slug")
+    checkpoint.add_argument("--presentation", required=True)
+    checkpoint.add_argument(
+        "--role",
+        choices=[
+            "lesson-author",
+            "deck-integrator",
+            "specialist-reviewer",
+            "review-coordinator",
+            "release-coordinator",
+        ],
+        required=True,
+    )
+    checkpoint.add_argument("--lesson")
+    checkpoint.add_argument("--channel", choices=list(REVIEW_CHANNELS))
+    checkpoint.add_argument("--status", required=True)
+    checkpoint.add_argument("--last-completed-step", required=True)
+    checkpoint.add_argument("--next-action", required=True)
+    heartbeat = workflow_sub.add_parser("heartbeat")
     heartbeat.add_argument("slug")
-    heartbeat.add_argument("--worker", choices=["worker1", "worker2"], required=True)
+    heartbeat.add_argument("--actor", required=True)
     heartbeat.add_argument("--presentation")
+    heartbeat.add_argument("--unit")
+    heartbeat.add_argument("--channel")
     heartbeat.add_argument("--status", required=True)
     heartbeat.add_argument("--message", required=True)
 
@@ -137,11 +207,7 @@ def _build_parser() -> argparse.ArgumentParser:
     log_sub = log.add_subparsers(dest="log_command", required=True)
     log_add = log_sub.add_parser("add")
     log_add.add_argument("slug")
-    log_add.add_argument(
-        "--actor",
-        choices=["planner", "worker1", "worker2", "system"],
-        required=True,
-    )
+    log_add.add_argument("--actor", required=True)
     log_add.add_argument(
         "--kind",
         choices=[
@@ -153,10 +219,14 @@ def _build_parser() -> argparse.ArgumentParser:
             "restart",
             "review",
             "render",
+            "delivery",
+            "checkpoint",
         ],
         required=True,
     )
     log_add.add_argument("--presentation")
+    log_add.add_argument("--unit")
+    log_add.add_argument("--channel")
     log_add.add_argument("--message", required=True)
     log_add.add_argument("--data-json")
 
@@ -172,29 +242,57 @@ def _build_parser() -> argparse.ArgumentParser:
     render = commands.add_parser("render", help="Render and mechanically validate Quarto output.")
     render.add_argument("slug")
     render.add_argument("--presentation", required=True)
-    render.add_argument("--stage", choices=["worker1", "worker2"], required=True)
+    render.add_argument("--stage", choices=["integration", "release"], required=True)
     render.add_argument("--source", type=Path)
     render.add_argument("--format", choices=["both", "html", "pdf"], default="both")
     render.add_argument("--entry", default="presentation.qmd")
     render.add_argument("--timeout", type=int, default=1800)
 
-    review = commands.add_parser("review", help="Hash-bound review and release operations.")
+    inspect_cmd = commands.add_parser(
+        "inspect", help="Inspect HTML/PDF structurally without screenshots or model vision."
+    )
+    inspect_cmd.add_argument("--html", type=Path, required=True)
+    inspect_cmd.add_argument("--pdf", type=Path, required=True)
+    inspect_cmd.add_argument("--output", type=Path)
+    inspect_cmd.add_argument("--timeout", type=int, default=120)
+
+    review = commands.add_parser("review", help="Run the fixed three-round review and terminal closure.")
     review_sub = review.add_subparsers(dest="review_command", required=True)
     review_request = review_sub.add_parser("request")
     review_request.add_argument("slug")
     review_request.add_argument("--presentation", required=True)
+    review_request.add_argument(
+        "--round", choices=["initial", "incremental", "final", "terminal"], required=True
+    )
     review_request.add_argument("--source", type=Path)
     review_request.add_argument("--self-check", type=Path)
-    review_decide = review_sub.add_parser("decide")
-    review_decide.add_argument("slug")
-    review_decide.add_argument("--presentation", required=True)
-    review_decide.add_argument("--request", type=int, required=True)
-    review_decide.add_argument("--decision", choices=["reject", "approve"], required=True)
-    review_decide.add_argument("--report", type=Path, required=True)
-    review_revoke = review_sub.add_parser("revoke")
-    review_revoke.add_argument("slug")
-    review_revoke.add_argument("--presentation", required=True)
-    review_revoke.add_argument("--reason", required=True)
+    review_report = review_sub.add_parser("report")
+    review_report.add_argument("slug")
+    review_report.add_argument("--presentation", required=True)
+    review_report.add_argument("--request", type=int, required=True)
+    review_report.add_argument("--channel", choices=list(REVIEW_CHANNELS), required=True)
+    review_report.add_argument("--report", type=Path, required=True)
+    review_report.add_argument("--findings", type=Path, required=True)
+    review_aggregate = review_sub.add_parser("aggregate")
+    review_aggregate.add_argument("slug")
+    review_aggregate.add_argument("--presentation", required=True)
+    review_aggregate.add_argument("--request", type=int, required=True)
+    review_aggregate.add_argument("--decision", choices=["revise", "advance"], required=True)
+    review_aggregate.add_argument("--report", type=Path, required=True)
+    review_bundle = review_sub.add_parser("bundle")
+    review_bundle.add_argument("slug")
+    review_bundle.add_argument("--presentation", required=True)
+    review_bundle.add_argument("--request", type=int, required=True)
+    review_bundle.add_argument("--channel", choices=list(REVIEW_CHANNELS), required=True)
+    review_close = review_sub.add_parser("close")
+    review_close.add_argument("slug")
+    review_close.add_argument("--presentation", required=True)
+    review_close.add_argument("--request", type=int, required=True)
+    review_close.add_argument("--report", type=Path, required=True)
+    review_reopen = review_sub.add_parser("reopen")
+    review_reopen.add_argument("slug")
+    review_reopen.add_argument("--presentation", required=True)
+    review_reopen.add_argument("--reason", required=True)
     review_finalize = review_sub.add_parser("finalize")
     review_finalize.add_argument("slug")
     review_finalize.add_argument("--presentation", required=True)
@@ -202,18 +300,43 @@ def _build_parser() -> argparse.ArgumentParser:
     review_status_parser.add_argument("slug")
     review_status_parser.add_argument("--presentation")
 
+    token = commands.add_parser("token", help="Record and aggregate exact token data when available.")
+    token_sub = token.add_subparsers(dest="token_command", required=True)
+    token_record = token_sub.add_parser("record")
+    token_record.add_argument("slug")
+    token_record.add_argument("--presentation")
+    token_record.add_argument("--role", required=True)
+    token_record.add_argument("--channel")
+    token_record.add_argument("--round")
+    token_record.add_argument("--input", type=int)
+    token_record.add_argument("--cached-input", type=int)
+    token_record.add_argument("--output", type=int)
+    token_record.add_argument("--reasoning", type=int)
+    token_record.add_argument("--source", required=True)
+    token_import = token_sub.add_parser("import")
+    token_import.add_argument("slug")
+    token_import.add_argument("path", type=Path)
+    token_report = token_sub.add_parser("report")
+    token_report.add_argument("slug")
+
     supervise = commands.add_parser(
-        "supervise",
-        help="Inspect worker logs and restart/steer signals.",
+        "supervise", help="Planner-level aggregate supervision every twenty minutes or on delivery."
     )
     supervise.add_argument("slug")
     supervise.add_argument("--record", action="store_true")
     supervise.add_argument("--json", action="store_true")
+    supervise.add_argument(
+        "--coordinator",
+        action="store_true",
+        help="Run detailed review-coordinator supervision for one active presentation.",
+    )
+    supervise.add_argument("--presentation")
+    supervise.add_argument("--wait", action="store_true")
     supervise.add_argument("--watch", action="store_true")
-    supervise.add_argument("--interval", type=int, default=180)
+    supervise.add_argument("--interval", type=int, default=PLANNER_INTERVAL_SECONDS)
     supervise.add_argument("--iterations", type=int)
 
-    audit = commands.add_parser("audit", help="Audit hashes, boundaries, and release records.")
+    audit = commands.add_parser("audit", help="Audit workflow structure, review rounds, and releases.")
     audit.add_argument("slug")
     audit.add_argument("--json", action="store_true")
     return parser
@@ -233,22 +356,13 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "browser":
             if args.browser_command == "status":
                 result = browser_status(root, launch=True)
-                if args.json:
-                    _json(result)
-                else:
-                    print(f"Chromium PDF backend: {'READY' if result['launch_ok'] else 'BLOCKED'}")
-                    print(f"Executable: {result.get('executable') or '-'}")
-                    print(f"Browser cache: {result.get('browsers_path') or '-'}")
-                    if result.get("browser_version"):
-                        print(f"Version: {result['browser_version']}")
-                    if result.get("error"):
-                        print(f"Error: {result['error']}")
+                _json(result) if args.json else print(
+                    f"Chromium PDF backend: {'READY' if result['launch_ok'] else 'BLOCKED'}\n"
+                    f"Executable: {result.get('executable') or '-'}\n"
+                    f"Error: {result.get('error') or '-'}"
+                )
                 return 0 if result["launch_ok"] else 1
-            result = install_chromium(
-                root,
-                with_deps=args.with_deps,
-                timeout=args.timeout,
-            )
+            result = install_chromium(root, with_deps=args.with_deps, timeout=args.timeout)
             _json(result)
             return 0 if result["ok"] else 1
 
@@ -260,8 +374,12 @@ def main(argv: list[str] | None = None) -> int:
                     slug=args.slug,
                     kind=args.kind,
                     stop_mode=args.stop_mode,
+                    pilot_mode=args.pilot_mode,
                     sessions=args.sessions,
                     minutes=args.minutes,
+                    reasoning_effort=args.reasoning_effort,
+                    max_parallel_lesson_authors=args.max_parallel_lesson_authors,
+                    max_active_presentations=args.max_active_presentations,
                 )
                 _json({"task_slug": slug, "path": str(path), "task_md": str(path / "TASK.md")})
             elif args.task_command == "list":
@@ -274,8 +392,7 @@ def main(argv: list[str] | None = None) -> int:
                     for item in result:
                         print(
                             f"{item.get('task_slug')}: phase={item.get('phase')} "
-                            f"gate={'yes' if item.get('gate_ok') else 'no'} "
-                            f"title={item.get('title', '-')!r}"
+                            f"gate={'yes' if item.get('gate_ok') else 'no'} title={item.get('title', '-')!r}"
                         )
             elif args.task_command == "present":
                 state = present_task(root, args.slug)
@@ -288,12 +405,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
             elif args.task_command == "confirm":
                 state = confirm_task(root, args.slug)
-                _json(
-                    {
-                        "phase": state["phase"],
-                        "confirmed_task_sha256": state["confirmed_task_sha256"],
-                    }
-                )
+                _json({"phase": state["phase"], "confirmed_task_sha256": state["confirmed_task_sha256"]})
             elif args.task_command == "gate":
                 ok, message, _ = gate_status(root, args.slug)
                 print(f"{'PASS' if ok else 'FAIL'}: {message}")
@@ -305,8 +417,7 @@ def main(argv: list[str] | None = None) -> int:
                 else:
                     print(f"Task: {result['task_slug']} — {result['title']}")
                     print(f"Phase: {result['phase']}")
-                    gate_mark = "PASS" if result["gate_ok"] else "FAIL"
-                    print(f"Gate: {gate_mark} — {result['gate_message']}")
+                    print(f"Gate: {'PASS' if result['gate_ok'] else 'FAIL'} — {result['gate_message']}")
                     for item in result.get("presentations", []):
                         print(f"  {item['id']}: {item['status']} — {item['title']}")
             elif args.task_command == "continue":
@@ -315,46 +426,61 @@ def main(argv: list[str] | None = None) -> int:
                 _json(restore_confirmed_task(root, args.slug))
             return 0
 
-        if args.command == "workers":
-            state = initialize_workers(root, args.slug, args.presentation)
-            _json({"phase": state["phase"], "presentations": state["presentations"]})
-            return 0
-
-        if args.command == "worker":
-            if args.worker_command == "assignment-check":
-                result = check_assignment(root, args.slug, args.worker, args.presentation)
-                _json(result)
-                return 0 if result["ready"] else 1
-            if args.worker_command == "heartbeat":
-                load_state(root, args.slug)
-                record = append_log(
+        if args.command == "workflow":
+            if args.workflow_command == "init":
+                _json(initialize_workflow(root, args.slug, plan_path=args.plan))
+            elif args.workflow_command == "activate":
+                _json(activate_available_presentations(root, args.slug))
+            elif args.workflow_command == "assignment-check":
+                result = check_assignment(
                     root,
                     args.slug,
-                    actor=args.worker,
-                    kind="progress",
-                    presentation_id=args.presentation,
-                    message=args.message,
-                    data={"status": args.status},
+                    args.role,
+                    args.presentation,
+                    lesson_id=args.lesson,
+                    channel=args.channel,
                 )
-                status_path = (
-                    task_path(root, args.slug)
-                    / "workers"
-                    / args.worker
-                    / "state"
-                    / "status.json"
+                _json(result)
+                return 0 if result["ready"] else 1
+            elif args.workflow_command == "lesson-complete":
+                _json(
+                    complete_lesson(
+                        root,
+                        args.slug,
+                        args.presentation,
+                        args.lesson,
+                        summary=args.summary,
+                    )
                 )
-                write_json_atomic(
-                    status_path,
-                    {
-                        "utc": utc_now(),
-                        "worker": args.worker,
-                        "presentation_id": args.presentation,
-                        "status": args.status,
-                        "message": args.message,
-                    },
+            elif args.workflow_command == "checkpoint":
+                _json(
+                    save_checkpoint(
+                        root,
+                        args.slug,
+                        args.presentation,
+                        role=args.role,
+                        lesson_id=args.lesson,
+                        status=args.status,
+                        last_completed_step=args.last_completed_step,
+                        next_action=args.next_action,
+                        channel=args.channel,
+                    )
                 )
-                _json(record)
-                return 0
+            elif args.workflow_command == "heartbeat":
+                _json(
+                    append_log(
+                        root,
+                        args.slug,
+                        actor=args.actor,
+                        kind="progress",
+                        presentation_id=args.presentation,
+                        unit_id=args.unit,
+                        channel=args.channel,
+                        message=args.message,
+                        data={"status": args.status},
+                    )
+                )
+            return 0
 
         if args.command == "log":
             data = json.loads(args.data_json) if args.data_json else None
@@ -365,6 +491,8 @@ def main(argv: list[str] | None = None) -> int:
                     actor=args.actor,
                     kind=args.kind,
                     presentation_id=args.presentation,
+                    unit_id=args.unit,
+                    channel=args.channel,
                     message=args.message,
                     data=data,
                 )
@@ -399,6 +527,17 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 0
 
+        if args.command == "inspect":
+            result = inspect_artifacts(
+                root,
+                args.html,
+                args.pdf,
+                output=args.output,
+                timeout=args.timeout,
+            )
+            _json(result)
+            return 0 if result["ok"] else 1
+
         if args.command == "review":
             if args.review_command == "request":
                 _json(
@@ -406,13 +545,26 @@ def main(argv: list[str] | None = None) -> int:
                         root,
                         args.slug,
                         args.presentation,
+                        round_name=args.round,
                         source_override=args.source,
                         self_check_override=args.self_check,
                     )
                 )
-            elif args.review_command == "decide":
+            elif args.review_command == "report":
                 _json(
-                    decide_review(
+                    submit_channel_report(
+                        root,
+                        args.slug,
+                        args.presentation,
+                        request_number=args.request,
+                        channel=args.channel,
+                        report_path=args.report,
+                        findings_path=args.findings,
+                    )
+                )
+            elif args.review_command == "aggregate":
+                _json(
+                    aggregate_round(
                         root,
                         args.slug,
                         args.presentation,
@@ -421,14 +573,29 @@ def main(argv: list[str] | None = None) -> int:
                         report_path=args.report,
                     )
                 )
-            elif args.review_command == "revoke":
+            elif args.review_command == "bundle":
                 _json(
-                    revoke_approval(
+                    create_review_bundle(
                         root,
                         args.slug,
                         args.presentation,
-                        reason=args.reason,
+                        request_number=args.request,
+                        channel=args.channel,
                     )
+                )
+            elif args.review_command == "close":
+                _json(
+                    close_terminal_revision(
+                        root,
+                        args.slug,
+                        args.presentation,
+                        request_number=args.request,
+                        report_path=args.report,
+                    )
+                )
+            elif args.review_command == "reopen":
+                _json(
+                    reopen_release(root, args.slug, args.presentation, reason=args.reason)
                 )
             elif args.review_command == "finalize":
                 _json(finalize_review(root, args.slug, args.presentation))
@@ -436,24 +603,62 @@ def main(argv: list[str] | None = None) -> int:
                 _json(review_status(root, args.slug, args.presentation))
             return 0
 
+        if args.command == "token":
+            if args.token_command == "record":
+                _json(
+                    record_usage(
+                        root,
+                        args.slug,
+                        presentation_id=args.presentation,
+                        role=args.role,
+                        channel=args.channel,
+                        round_name=args.round,
+                        values={
+                            "input_tokens": args.input,
+                            "cached_input_tokens": args.cached_input,
+                            "output_tokens": args.output,
+                            "reasoning_tokens": args.reasoning,
+                        },
+                        source=args.source,
+                    )
+                )
+            elif args.token_command == "import":
+                _json(import_usage(root, args.slug, args.path))
+            elif args.token_command == "report":
+                _json(usage_report(root, args.slug))
+            return 0
+
         if args.command == "supervise":
-            if args.watch:
-                watch_supervision(
+            if args.coordinator:
+                if args.wait or args.watch:
+                    raise QPresError("Coordinator supervision is an immediate detailed check; do not combine it with --wait or --watch.")
+                if not args.presentation:
+                    raise QPresError("--coordinator requires --presentation.")
+                result = coordinator_supervise_once(
                     root,
                     args.slug,
-                    interval=args.interval,
-                    iterations=args.iterations,
+                    args.presentation,
+                    record=args.record,
                 )
-                return 0
-            result = supervise_once(root, args.slug, record=args.record)
+            else:
+                if args.presentation:
+                    raise QPresError("--presentation is only valid with --coordinator.")
+                if args.watch:
+                    watch_supervision(root, args.slug, interval=args.interval, iterations=args.iterations)
+                    return 0
+                result = (
+                    wait_for_supervision_event(root, args.slug, interval=args.interval, record=args.record)
+                    if args.wait
+                    else supervise_once(root, args.slug, record=args.record)
+                )
             if args.json:
                 _json(result)
             else:
                 print(f"Supervision check at {result['checked_utc']} — phase {result['phase']}")
+                if result.get("trigger"):
+                    print(f"Trigger: {result['trigger']}")
                 for item in result["checks"]:
-                    print(
-                        f"  {item['presentation_id']}: {item['recommendation']} — {item['reason']}"
-                    )
+                    print(f"  {item['presentation_id']}: {item['recommendation']} — {item['reason']}")
             return 1 if result["requires_attention"] else 0
 
         if args.command == "audit":

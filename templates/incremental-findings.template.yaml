@@ -1,0 +1,6 @@
+schema_version: 1
+findings:
+  - id: "[[EXISTING_FINDING_ID]]"
+    status: resolved
+    rationale: "[[RATIONALE]]"
+    verification: "[[VERIFICATION]]"

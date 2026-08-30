@@ -9,7 +9,7 @@ format:
   revealjs:
     theme: [default, theme.scss]
     embed-resources: true
-    self-contained-math: true
+    html-math-method: mathml
     width: 1600
     height: 900
     margin: 0.06
@@ -26,54 +26,25 @@ execute:
   echo: false
   warning: false
   error: false
-  cache: true
 ---
 
 # [[SECTION_TITLE]]
 
-## 本讲的问题
+## 本讲的问题 {#slide-[[PRESENTATION_ID]]-opening}
 
 - [[QUESTION_1]]
 - [[QUESTION_2]]
 - [[QUESTION_3]]
 
 ::: {.notes}
-演讲者备注只服务于课堂 HTML。所有不可缺少的定义、论证和结论都必须出现在幻灯片正文中，因为备用 PDF 默认不打印备注。
+演讲者备注只服务于课堂授课。所有不可缺少的定义、论证和结论都必须出现在幻灯片正文中，因为备用 PDF 默认不打印备注。
 :::
 
-## 一个可复现的图形
+<!-- The deck integrator includes or adapts completed lesson modules here. -->
 
-```{python}
-#| label: fig-example
-#| fig-cap: "由 Quarto 在渲染时重新生成的示例图。"
-#| fig-width: 8
-#| fig-height: 4.5
+{{< include sections/[[FIRST_SECTION_FILE]] >}}
 
-import numpy as np
-import matplotlib.pyplot as plt
-
-x = np.linspace(0, 2 * np.pi, 300)
-fig, ax = plt.subplots()
-ax.plot(x, np.sin(x))
-ax.set_xlabel(r"$x$")
-ax.set_ylabel(r"$\sin x$")
-ax.grid(True, alpha=0.25)
-plt.show()
-```
-
-## 同一份 HTML 生成课堂版与备用 PDF
-
-课堂使用的文件是 Quarto 生成的自包含 Reveal.js HTML；备用 PDF 是 Chromium 对这份 HTML 的打印视图，而不是另一套排版系统重新解释源文档。
-
-::: {.screen-only}
-这一段只在屏幕演示中出现。只有非关键的操作提示或交互提示才可以这样处理。
-:::
-
-::: {.print-only}
-这一段只在打印视图中出现。它可用于替代无法静态呈现的轻量交互提示，但不得改变论证内容。
-:::
-
-## 小结
+## 小结 {#slide-[[PRESENTATION_ID]]-summary}
 
 1. [[TAKEAWAY_1]]
 2. [[TAKEAWAY_2]]

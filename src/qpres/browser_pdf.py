@@ -1,23 +1,35 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import sys
 from pathlib import Path
 from typing import Any
-
-from qpres.util import QPresError, run_command, sha256_bytes, virtualenv_python
-
+from qpres.util import QPresError, run_command, virtualenv_python
 
 PLAYWRIGHT_BROWSER_DIR = ".playwright-browsers"
+BROWSER_BASE_HREF = "http://127.0.0.1:41793/"
+PRINT_DOCUMENT_URL = "about:blank?print-pdf"
+INSPECTION_DOCUMENT_URL = "about:blank"
+_BASE_TAG_RE = re.compile(r"<base\b[^>]*>", re.IGNORECASE)
+_HEAD_OPEN_RE = re.compile(r"<head(?:\s[^>]*)?>", re.IGNORECASE)
+
+
+def html_with_browser_base(html_text: str) -> str:
+    """Give in-memory HTML a resolvable base without navigating to the network."""
+
+    base_tag = f'<base href="{BROWSER_BASE_HREF}">'
+    if _BASE_TAG_RE.search(html_text):
+        return _BASE_TAG_RE.sub(base_tag, html_text, count=1)
+    head = _HEAD_OPEN_RE.search(html_text)
+    if head:
+        return html_text[: head.end()] + base_tag + html_text[head.end() :]
+    return base_tag + html_text
 
 
 def playwright_browsers_path(root: Path) -> Path:
-    """Return the browser cache used by this project.
-
-    A caller-provided ``PLAYWRIGHT_BROWSERS_PATH`` is respected. Otherwise the
-    matching Playwright browser build is kept under the repository.
-    """
+    """Return the browser cache used by this project."""
 
     override = os.environ.get("PLAYWRIGHT_BROWSERS_PATH")
     if override:
@@ -184,9 +196,7 @@ def browser_status(root: Path, *, launch: bool = True) -> dict[str, Any]:
                     "<!doctype html><title>qpres browser check</title><p>ok</p>"
                 )
                 if page.title() != "qpres browser check":
-                    raise RuntimeError(
-                        "browser page did not load the diagnostic document"
-                    )
+                    raise RuntimeError("browser page did not load the diagnostic document")
                 result["browser_version"] = browser.version
                 result["launch_ok"] = True
                 result["available"] = True
@@ -265,22 +275,14 @@ def print_revealjs_pdf(
     *,
     timeout: int = 1800,
 ) -> dict[str, Any]:
-    """Print a self-contained Quarto Reveal.js HTML artifact with Chromium.
-
-    The exact HTML file is loaded into an ``about:blank?print-pdf`` document with
-    Playwright's ``set_content`` API. This preserves Reveal.js print-mode query
-    semantics without relying on localhost or ``file:`` navigation, both of which
-    can be disabled by enterprise browser policy. The HTML has already passed the
-    project's single-file/offline validator before this function is called.
-    """
+    """Print a self-contained Quarto Reveal.js HTML artifact with Chromium."""
 
     html_path = html_path.resolve()
     pdf_path = pdf_path.resolve()
     if not html_path.is_file():
         raise QPresError(f"Reveal.js HTML does not exist: {html_path}")
     html_bytes = html_path.read_bytes()
-    source_html_sha256 = sha256_bytes(html_bytes)
-    html_text = html_bytes.decode("utf-8", errors="strict")
+    html_text = html_with_browser_base(html_bytes.decode("utf-8", errors="strict"))
     pdf_path.parent.mkdir(parents=True, exist_ok=True)
     if pdf_path.exists():
         pdf_path.unlink()
@@ -320,7 +322,11 @@ def print_revealjs_pdf(
                 page.on(
                     "console",
                     lambda message: console_messages.append(
-                        {"type": message.type, "text": message.text}
+                        {
+                            "type": message.type,
+                            "text": message.text,
+                            "location": message.location,
+                        }
                     ),
                 )
                 page.on("pageerror", lambda error: page_errors.append(str(error)))
@@ -334,12 +340,12 @@ def print_revealjs_pdf(
                     ),
                 )
 
-                # Reveal.js detects PDF mode from location.search while its scripts
-                # initialize. pushState works on the initial about:blank document
-                # without triggering a browser navigation.
-                page.evaluate(
-                    "history.pushState(null, '', 'about:blank?print-pdf')"
-                )
+                # Keep the actual document URL at about:blank?print-pdf so Reveal.js
+                # sees print mode without any HTTP navigation. A transient <base> tag
+                # gives embedded plugins a valid URL base; all attempted network
+                # requests are still blocked and reported.
+                context.route("**/*", lambda route: route.abort("blockedbyclient"))
+                page.goto(PRINT_DOCUMENT_URL, wait_until="load", timeout=timeout_ms)
                 page.emulate_media(media="print")
                 page.set_content(html_text, wait_until="load", timeout=timeout_ms)
                 page.wait_for_selector(
@@ -365,12 +371,7 @@ def print_revealjs_pdf(
                     print_background=True,
                     prefer_css_page_size=True,
                     display_header_footer=False,
-                    margin={
-                        "top": "0",
-                        "right": "0",
-                        "bottom": "0",
-                        "left": "0",
-                    },
+                    margin={"top": "0", "right": "0", "bottom": "0", "left": "0"},
                     tagged=True,
                     outline=True,
                 )
@@ -385,18 +386,16 @@ def print_revealjs_pdf(
         ) from exc
 
     if not pdf_path.is_file():
-        raise QPresError(
-            "Chromium finished without creating the expected PDF artifact."
-        )
+        raise QPresError("Chromium finished without creating the expected PDF artifact.")
 
     return {
         "backend": "playwright-chromium",
-        "load_mode": "set-content-about-blank-print-pdf",
+        "load_mode": "about-blank-print-pdf-with-injected-base-and-blocked-network",
         "browser_version": browser_version,
         "launch_options": options,
         "browsers_path": str(playwright_browsers_path(root)),
+        "network_policy": "block-all-network-requests",
         "source_html": str(html_path),
-        "source_html_sha256": source_html_sha256,
         "pdf": str(pdf_path),
         "readiness": readiness,
         "console_messages": console_messages,

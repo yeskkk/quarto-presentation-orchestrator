@@ -1,0 +1,8 @@
+schema_version: 1
+# Replace the examples below so that every course meeting (or report section) has one lesson unit.
+presentations:
+  - id: p01
+    title: "[[PRESENTATION_01_TITLE]]"
+    lessons:
+      - id: l01
+        title: "[[LESSON_01_TITLE]]"

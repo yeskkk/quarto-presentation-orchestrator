@@ -1,0 +1,21 @@
+<!-- Lesson module [[PRESENTATION_ID]] / [[LESSON_ID]]: [[LESSON_TITLE]] -->
+
+## [[LESSON_TITLE]] {#slide-[[PRESENTATION_ID]]-[[LESSON_ID]]-01}
+
+[[LESSON_OPENING_PROBLEM]]
+
+## 从具体对象进入 {#slide-[[PRESENTATION_ID]]-[[LESSON_ID]]-02}
+
+[[LESSON_CONCRETE_OBJECT]]
+
+## 精确表达 {#slide-[[PRESENTATION_ID]]-[[LESSON_ID]]-03}
+
+[[LESSON_PRECISE_CONTENT]]
+
+## 迁移例题 {#slide-[[PRESENTATION_ID]]-[[LESSON_ID]]-04}
+
+[[LESSON_TRANSFER_EXAMPLE]]
+
+## 回到问题 {#slide-[[PRESENTATION_ID]]-[[LESSON_ID]]-05}
+
+[[LESSON_RETURN_AND_TAKEAWAY]]

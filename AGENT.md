@@ -1,3 +1,3 @@
 # Compatibility pointer
 
-Codex's project instruction filename is **`AGENTS.md`** (plural). Read and maintain that file. This singular file exists only so humans searching for “AGENT.md” are redirected correctly; it is not the authoritative instruction source.
+The binding repository instructions are in [`AGENTS.md`](AGENTS.md). Read that file in full; this singular filename exists only for tools that probe `AGENT.md`.

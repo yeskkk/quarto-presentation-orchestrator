@@ -8,9 +8,11 @@ from pathlib import Path
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Run the three-minute qpres supervision alarm.")
+    parser = argparse.ArgumentParser(
+        description="Wait twenty minutes or until a presentation is delivered, then run planner supervision."
+    )
     parser.add_argument("task_slug")
-    parser.add_argument("--interval", type=int, default=180)
+    parser.add_argument("--interval", type=int, default=1200)
     parser.add_argument("--iterations", type=int)
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]

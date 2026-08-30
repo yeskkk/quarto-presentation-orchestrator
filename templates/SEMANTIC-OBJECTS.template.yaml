@@ -1,0 +1,12 @@
+schema_version: 1
+objects:
+  - id: "[[SEMANTIC_OBJECT_ID]]"
+    kind: "[[KIND]]"
+    dimensions: "[[DIMENSIONS]]"
+    notation: "[[NOTATION]]"
+    coordinate_convention: "[[COORDINATE_CONVENTION]]"
+    units: "[[UNITS]]"
+    assumptions: "[[ASSUMPTIONS]]"
+    source_or_derivation: "[[SOURCE_OR_DERIVATION]]"
+    valid_usage_range: "[[VALID_USAGE_RANGE]]"
+    used_in: ["[[SLIDE_ID]]"]

@@ -1,0 +1,26 @@
+schema_version: 1
+model: gpt-5.6-sol
+reasoning_effort: [[REASONING_EFFORT]]
+reasoning_guidance: >-
+  Medium is the default. Recommend high or xhigh before TASK confirmation when the
+  subject is technically difficult, research-level, safety-critical, or unusually ambiguous.
+production:
+  pilot_mode: [[PILOT_MODE]]
+  stop_mode: [[STOP_MODE]]
+  max_parallel_lesson_authors: [[MAX_PARALLEL_LESSON_AUTHORS]]
+  max_active_presentations: [[MAX_ACTIVE_PRESENTATIONS]]
+  lesson_parallelism: true
+supervision:
+  planner_wait_seconds: 1200
+  early_trigger: presentation_delivered
+  detailed_supervisor: review-coordinator
+context:
+  auto_compact_token_limit: 120000
+  project_document_limit_bytes: 262144
+artifact_policy:
+  screenshots_forbidden: true
+  model_vision_for_slides_forbidden: true
+  canonical_output: revealjs_html
+  fallback_pdf: chromium_print_of_same_html
+integrity:
+  only_top_level_task_md_uses_hash: true

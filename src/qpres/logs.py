@@ -1,22 +1,38 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
 from qpres.util import QPresError, task_path, utc_now
 
-VALID_ACTORS = {"planner", "worker1", "worker2", "system"}
-VALID_KINDS = {"decision", "progress", "check", "warning", "error", "restart", "review", "render"}
+VALID_KINDS = {
+    "decision",
+    "progress",
+    "check",
+    "warning",
+    "error",
+    "restart",
+    "review",
+    "render",
+    "delivery",
+    "checkpoint",
+}
+ACTOR_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
+
+
+def _safe_actor(actor: str) -> str:
+    if not ACTOR_RE.fullmatch(actor):
+        raise QPresError(f"Unsafe log actor: {actor!r}")
+    return actor.replace(":", "__")
 
 
 def log_file(root: Path, slug: str, actor: str) -> Path:
     task = task_path(root, slug)
-    if actor == "planner" or actor == "system":
+    if actor in {"planner", "system"}:
         return task / "logs" / "planner.jsonl"
-    if actor in {"worker1", "worker2"}:
-        return task / "workers" / actor / "logs" / "activity.jsonl"
-    raise QPresError(f"Unknown log actor: {actor}")
+    return task / "logs" / "actors" / f"{_safe_actor(actor)}.jsonl"
 
 
 def append_log(
@@ -27,10 +43,11 @@ def append_log(
     kind: str,
     message: str,
     presentation_id: str | None = None,
+    unit_id: str | None = None,
+    channel: str | None = None,
     data: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    if actor not in VALID_ACTORS:
-        raise QPresError(f"Actor must be one of {sorted(VALID_ACTORS)}")
+    _safe_actor(actor)
     if kind not in VALID_KINDS:
         raise QPresError(f"Kind must be one of {sorted(VALID_KINDS)}")
     record: dict[str, Any] = {
@@ -41,12 +58,18 @@ def append_log(
     }
     if presentation_id:
         record["presentation_id"] = presentation_id
+    if unit_id:
+        record["unit_id"] = unit_id
+    if channel:
+        record["channel"] = channel
     if data:
         record["data"] = data
-    path = log_file(root, slug, actor)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8", newline="\n") as handle:
-        handle.write(json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n")
+
+    paths = [log_file(root, slug, actor), task_path(root, slug) / "logs" / "activity.jsonl"]
+    for path in paths:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8", newline="\n") as handle:
+            handle.write(json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n")
     return record
 
 

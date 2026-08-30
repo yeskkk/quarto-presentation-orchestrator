@@ -1,0 +1,11 @@
+schema_version: 1
+assets:
+  - id: "[[ASSET_ID]]"
+    path: "[[LOCAL_PATH]]"
+    kind: "[[ASSET_KIND]]"
+    teaching_purpose: "[[TEACHING_PURPOSE]]"
+    generated_by: "[[CODE_OR_MANUAL]]"
+    reproducible_command_or_source: "[[REPRODUCIBILITY]]"
+    source_and_license: "[[SOURCE_AND_LICENSE]]"
+    semantic_objects: ["[[SEMANTIC_OBJECT_ID]]"]
+    used_in: ["[[SLIDE_ID]]"]

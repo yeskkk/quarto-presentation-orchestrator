@@ -1,10 +1,31 @@
 model = "gpt-5.6-sol"
-model_reasoning_effort = "max"
-project_doc_max_bytes = 65536
+model_reasoning_effort = "medium"
+project_doc_max_bytes = 262144
+model_auto_compact_token_limit = 120000
 
 [agents]
 enabled = true
-max_concurrent_threads_per_session = 2
+max_concurrent_threads_per_session = 8
 default_subagent_model = "gpt-5.6-sol"
-default_subagent_reasoning_effort = "max"
+default_subagent_reasoning_effort = "medium"
 interrupt_message = true
+
+[agents.lesson-author]
+description = "Authors one class meeting or one report section from structured pedagogical templates."
+config_file = "agents/lesson-author.toml"
+
+[agents.deck-integrator]
+description = "Assembles completed lesson units into one canonical Quarto Reveal.js presentation."
+config_file = "agents/deck-integrator.toml"
+
+[agents.specialist-reviewer]
+description = "Reviews one fixed channel in one of the three mandatory substantive review rounds."
+config_file = "agents/specialist-reviewer.toml"
+
+[agents.review-coordinator]
+description = "Coordinates specialists, findings, revisions, and detailed day-to-day supervision."
+config_file = "agents/review-coordinator.toml"
+
+[agents.release-coordinator]
+description = "Closes terminal revisions, builds the approved source, and releases artifacts."
+config_file = "agents/release-coordinator.toml"
